@@ -83,7 +83,7 @@ function PatientPage() {
     queryKey: ["device", deviceId],
     enabled: !!deviceId,
     queryFn: async () => {
-      const { data } = await supabase.from("devices").select("device_id, antiseptic_duration_s, heater_on_c, heater_off_c, last_seen_at").eq("device_id", deviceId!).maybeSingle();
+      const { data } = await supabase.from("devices").select("device_id, antiseptic_duration_s, heater_off_c, last_seen_at").eq("device_id", deviceId!).maybeSingle();
       return data;
     },
     refetchInterval: 100,
@@ -101,15 +101,15 @@ function PatientPage() {
   });
 
   const [antisepticDurS, setAntisepticDurS] = useState<number>(15);
-  const [heaterOn, setHeaterOn] = useState<number>(22);
-  const [heaterOff, setHeaterOff] = useState<number>(24);
+  const [heaterOff, setHeaterOff] = useState<number>(37);
   useEffect(() => {
-    if (deviceQ.data) {
-      setAntisepticDurS(Number(deviceQ.data.antiseptic_duration_s ?? 15));
-      setHeaterOn(Number(deviceQ.data.heater_on_c ?? 22));
-      setHeaterOff(Number(deviceQ.data.heater_off_c ?? 24));
+    if (deviceQ.data?.antiseptic_duration_s != null) {
+      setAntisepticDurS(Number(deviceQ.data.antiseptic_duration_s));
     }
-  }, [deviceQ.data]);
+    if (deviceQ.data?.heater_off_c != null) {
+      setHeaterOff(Number(deviceQ.data.heater_off_c));
+    }
+  }, [deviceQ.data?.device_id, deviceQ.data?.antiseptic_duration_s, deviceQ.data?.heater_off_c]);
 
 
   const [vitals, setVitals] = useState<Vitals>(defaultVitals());
@@ -409,9 +409,13 @@ function PatientPage() {
 
   const saveCabinSettings = async () => {
     if (!deviceId) { toast.error(t.noCabin); return; }
+    if (!Number.isFinite(heaterOff) || heaterOff < 10 || heaterOff > 90) {
+      toast.error("O'chirish harorati 10°C dan 90°C gacha bo'lishi kerak");
+      return;
+    }
     setSavingSettings(true);
     try {
-      await updateSettingsFn({ data: { deviceId, antisepticDurationS: antisepticDurS, heaterOnC: heaterOn, heaterOffC: heaterOff } });
+      await updateSettingsFn({ data: { deviceId, antisepticDurationS: antisepticDurS, heaterOffC: heaterOff } });
       qc.invalidateQueries({ queryKey: ["device", deviceId] });
       toast.success(t.settingsSaved);
     } catch (e) {
@@ -614,20 +618,11 @@ function PatientPage() {
               </div>
               <div className="rounded-xl border border-orange-200/60 bg-orange-50/50 p-4 md:col-span-2">
                 <label className="text-xs font-medium text-muted-foreground flex items-center gap-1"><Flame className="h-3.5 w-3.5 text-orange-600" /> {t.heaterHint}</label>
-                <div className="mt-2 grid grid-cols-2 gap-3">
-                  <div>
-                    <div className="text-xs text-muted-foreground">{t.heaterOn}</div>
-                    <div className="mt-1 flex items-center gap-2">
-                      <Input type="number" step={0.1} value={heaterOn} onChange={(e) => setHeaterOn(Number(e.target.value))} className="w-24" />
-                      <span className="text-sm text-muted-foreground">°C</span>
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-muted-foreground">{t.heaterOff}</div>
-                    <div className="mt-1 flex items-center gap-2">
-                      <Input type="number" step={0.1} value={heaterOff} onChange={(e) => setHeaterOff(Number(e.target.value))} className="w-24" />
-                      <span className="text-sm text-muted-foreground">°C</span>
-                    </div>
+                <div className="mt-2">
+                  <div className="text-xs text-muted-foreground">{t.heaterOff}</div>
+                  <div className="mt-1 flex items-center gap-2">
+                    <Input type="number" min={10} max={90} step={0.5} value={heaterOff} onChange={(e) => setHeaterOff(Number(e.target.value))} className="w-28" />
+                    <span className="text-sm text-muted-foreground">°C</span>
                   </div>
                 </div>
                 <div className="mt-3 flex flex-wrap items-center gap-2">

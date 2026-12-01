@@ -69,13 +69,25 @@ export const Route = createFileRoute("/api/public/device/vitals")({
           await supabaseAdmin.from("devices").update({ last_seen_at: nowIso }).eq("device_id", deviceId);
         }
 
+        const dev = device as { bp_measure_requested?: boolean; antiseptic_start_requested?: boolean; antiseptic_duration_s?: number; heater_off_c?: number; heater_manual_on?: boolean };
+        const heaterOffC = Number(dev.heater_off_c ?? 37);
+
         let prevHeaterManualOn = false;
+        let autoTurnedOffHeater = false;
         const dbTasks: PromiseLike<unknown>[] = [];
 
         if (patientId) {
           const { data: pData } = await supabaseAdmin.from("patients").select("current_vitals").eq("id", patientId).maybeSingle();
           const prevVitals = (pData?.current_vitals as any) || {};
-          prevHeaterManualOn = Boolean(prevVitals.heaterManualOn);
+          prevHeaterManualOn = Boolean(prevVitals.heaterManualOn || dev.heater_manual_on);
+
+          const effectiveWaterTemp = b.water_temp !== undefined ? b.water_temp : (prevVitals.waterTemp || 0);
+
+          // Agar isitish yoqiq bo'lib, suv harorati yuqori chegaraga (heaterOffC) yetsa -> avtomatik o'chiramiz
+          if (prevHeaterManualOn && b.water_temp !== undefined && b.water_temp >= heaterOffC) {
+            prevHeaterManualOn = false;
+            autoTurnedOffHeater = true;
+          }
 
           const current = {
             bpm: (b.bpm && b.bpm > 0) ? b.bpm : (prevVitals.bpm || 0),
@@ -85,7 +97,7 @@ export const Route = createFileRoute("/api/public/device/vitals")({
             bpPulse: prevVitals.bpPulse || (b.bpm || 0),
             airTemp: b.air_temp !== undefined ? b.air_temp : (prevVitals.airTemp || 0),
             humidity: b.humidity !== undefined ? b.humidity : (prevVitals.humidity || 0),
-            waterTemp: b.water_temp !== undefined ? b.water_temp : (prevVitals.waterTemp || 0),
+            waterTemp: effectiveWaterTemp,
             liquidEmpty: b.liquid_empty !== undefined ? Boolean(b.liquid_empty) : (prevVitals.liquidEmpty || false),
             heaterManualOn: prevHeaterManualOn,
             updatedAt: nowIso
@@ -97,6 +109,23 @@ export const Route = createFileRoute("/api/public/device/vitals")({
             lastLiquidEventMs.set(deviceId, nowMs);
             dbTasks.push(supabaseAdmin.from("liquid_events").insert({ patient_id: patientId, device_id: deviceId }));
           }
+        } else {
+          prevHeaterManualOn = Boolean(dev.heater_manual_on);
+          if (prevHeaterManualOn && b.water_temp !== undefined && b.water_temp >= heaterOffC) {
+            prevHeaterManualOn = false;
+            autoTurnedOffHeater = true;
+          }
+        }
+
+        if (autoTurnedOffHeater) {
+          // devices jadvalidagi heater_manual_on ustunini ham (agar mavjud bo'lsa) xavfsiz tarzda o'chirib qo'yamiz
+          dbTasks.push(
+            supabaseAdmin
+              .from("devices")
+              .update({ heater_manual_on: false } as any)
+              .eq("device_id", deviceId)
+              .then(() => null, () => null)
+          );
         }
 
         // Bemor biriktirilgan bo'lmasa ham, sensor ma'lumotlarini vitals jadvaliga saqlaymiz (har 5 soniyada 1 marta)
@@ -116,8 +145,7 @@ export const Route = createFileRoute("/api/public/device/vitals")({
           );
         }
 
-        // Commands: BP + antiseptic. Also return heater thresholds for the device.
-        const dev = device as { bp_measure_requested?: boolean; antiseptic_start_requested?: boolean; antiseptic_duration_s?: number; heater_on_c?: number; heater_off_c?: number };
+        // Commands: BP + antiseptic. Also return upper heater shutoff threshold for the device.
         const measureBp = Boolean(dev.bp_measure_requested);
         const startAntiseptic = Boolean(dev.antiseptic_start_requested);
         const updates: { bp_measure_requested?: boolean; antiseptic_start_requested?: boolean } = {};
@@ -141,7 +169,7 @@ export const Route = createFileRoute("/api/public/device/vitals")({
           await Promise.all(dbTasks);
         }
 
-        const heaterManual = Boolean(prevHeaterManualOn || (device as any).heater_manual_on);
+        const heaterManual = prevHeaterManualOn;
 
         return new Response(JSON.stringify({
           ok: true,
@@ -149,8 +177,7 @@ export const Route = createFileRoute("/api/public/device/vitals")({
           start_antiseptic: startAntiseptic,
           heater_manual_on: heaterManual,
           antiseptic_duration_s: dev.antiseptic_duration_s ?? 15,
-          heater_on_c: dev.heater_on_c ?? 22,
-          heater_off_c: dev.heater_off_c ?? 24,
+          heater_off_c: heaterOffC,
           alerts_armed: (device as { alerts_armed?: boolean }).alerts_armed !== false,
         }), { status: 200, headers: cors });
       },

@@ -109,9 +109,8 @@ struct Vitals {
 volatile bool  alertsArmed         = false;
 volatile bool  antisepticRunning   = false;
 volatile int   antisepticDurationS = 15;
-volatile float heaterOnC           = 22.0f;
-volatile float heaterOffC          = 24.0f;
-volatile bool  heaterManualOn      = false; // Saytdagi tugma orqali qizdirish
+volatile float heaterOffC          = 37.0f; // Saytdan beriladigan yuqori o'chirish harorati
+volatile bool  heaterManualOn      = false; // Saytdagi tugma orqali qizdirish (pastki chegara yo'q)
 volatile bool  wifiReady           = false;
 
 TaskHandle_t   cloudTaskHandle     = NULL;
@@ -333,7 +332,6 @@ bool cloudPostOnce() {
       }
       if (rdoc.containsKey("antiseptic_duration_s") && !antisepticRunning)
         antisepticDurationS = rdoc["antiseptic_duration_s"] | (int)antisepticDurationS;
-      if (rdoc.containsKey("heater_on_c"))      heaterOnC  = rdoc["heater_on_c"]  | (float)heaterOnC;
       if (rdoc.containsKey("heater_off_c"))     heaterOffC = rdoc["heater_off_c"] | (float)heaterOffC;
       if (rdoc.containsKey("heater_manual_on")) heaterManualOn = rdoc["heater_manual_on"].as<bool>();
       if (rdoc.containsKey("alerts_armed"))     alertsArmed = rdoc["alerts_armed"].as<bool>();
@@ -465,28 +463,38 @@ void envTask(void *pv) {
     }
 
     // --- Isitgich boshqaruvi (IRFZ44N MOSFET, PIN 18) ---
-    // 1) Saytdagi "Suvni qizdirish" tugmasi orqali (heaterManualOn == true)
-    // 2) YOKI avtomatik termostat orqali (suv harorati belgilangan chegaradan past bo'lsa)
-    bool shouldHeat = heaterManualOn || (wt > 0.0f && wt < heaterOnC);
+    // Pastki chegara olib tashlangan: qizdirish FAQAT sayt tugmasi (heaterManualOn == true) bosilganda ishlaydi.
+    // Suv harorati saytdan berilgan yuqori chegaraga (heaterOffC) yetganda avtomatik O'CHADI.
+    bool shouldHeat = false;
+    if (heaterManualOn) {
+      if (wt >= heaterOffC) {
+        shouldHeat = false;
+        heaterManualOn = false; // Yuqori haroratga yetdi -> qizdirishni to'xtatamiz
+        Serial.printf("[MOSFET 18] Belgilangan yuqori haroratga (%.1f C >= %.1f C) yetdi -> AVTO O'CHDI!\n",
+                      wt, heaterOffC);
+      } else {
+        shouldHeat = true;
+      }
+    }
 
-    // Xavfsizlik: agar suv harorati 45°C ga yetsa, kuyishning oldini olish uchun qizdirish to'xtatiladi
-    if (wt >= 45.0f) {
+    // Mutlaq favqulodda xavfsizlik chegarasi (qaynab ketishning oldini olish)
+    if (wt >= 90.0f) {
       shouldHeat = false;
+      heaterManualOn = false;
     }
 
     static bool heaterState = false;
     static unsigned long lastHeaterCheck = 0;
     if (millis() - lastHeaterCheck > 3000) {
       lastHeaterCheck = millis();
-      Serial.printf("[MOSFET 18 / ISITGICH] Suv: %.1f C | Sayt tugmasi: %s | Holat: %s\n",
-                    wt, heaterManualOn ? "YOQILGAN" : "O'CHIQ", heaterState ? "QIZDIRILMOQDA (HIGH)" : "O'CHIQ (LOW)");
+      Serial.printf("[MOSFET 18 / ISITGICH] Suv: %.1f C | O'chirish chegarasi: %.1f C | Sayt tugmasi: %s | Holat: %s\n",
+                    wt, heaterOffC, heaterManualOn ? "YOQILGAN" : "O'CHIQ", heaterState ? "QIZDIRILMOQDA (HIGH)" : "O'CHIQ (LOW)");
     }
 
     if (shouldHeat && !heaterState) {
       heaterState = true;
       digitalWrite(PIN_HEATER_RELAY, SWITCH_ON);
-      Serial.printf("[MOSFET 18] ISITGICH YOQILDI (Manba: %s, PIN 18 -> HIGH)\n", 
-                    heaterManualOn ? "SAYT TUGMASI" : "AVTO-TERMOSTAT");
+      Serial.printf("[MOSFET 18] ISITGICH YOQILDI (Sayt tugmasi, maqsad: %.1f C, PIN 18 -> HIGH)\n", heaterOffC);
     } else if (!shouldHeat && heaterState) {
       heaterState = false;
       digitalWrite(PIN_HEATER_RELAY, SWITCH_OFF);

@@ -105,20 +105,18 @@ export const updateDeviceSettings = createServerFn({ method: "POST" })
   .inputValidator((data) => z.object({
     deviceId: z.string().min(1),
     antisepticDurationS: z.number().int().min(1).max(600).optional(),
-    heaterOnC: z.number().min(-10).max(50).optional(),
-    heaterOffC: z.number().min(-10).max(50).optional(),
+    heaterOffC: z.number().min(10).max(90).optional(),
   }).parse(data))
   .handler(async ({ data, context }) => {
     await assertAllowed(context.supabase as never, context.userId, data.deviceId);
-    const patch: { antiseptic_duration_s?: number; heater_on_c?: number; heater_off_c?: number } = {};
+    const patch: { antiseptic_duration_s?: number; heater_off_c?: number } = {};
     if (data.antisepticDurationS != null) patch.antiseptic_duration_s = data.antisepticDurationS;
-    if (data.heaterOnC != null) patch.heater_on_c = data.heaterOnC;
     if (data.heaterOffC != null) patch.heater_off_c = data.heaterOffC;
     if (!Object.keys(patch).length) return { ok: true };
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { error } = await supabaseAdmin.from("devices").update(patch).eq("device_id", data.deviceId);
     if (error) throw new Error(error.message);
-    return { ok: true };
+    return { ok: true, heaterOffC: data.heaterOffC };
   });
 
 export const setDeviceAlertsArmed = createServerFn({ method: "POST" })

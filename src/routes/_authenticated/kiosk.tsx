@@ -5,7 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { useServerFn } from "@tanstack/react-start";
-import { startAntisepticNow, toggleHeaterNow } from "@/lib/devices-bp.functions";
+import { startAntisepticNow, toggleHeaterNow, updateDeviceSettings } from "@/lib/devices-bp.functions";
 import { isDeviceOnline } from "@/lib/types";
 import { 
   Heart, 
@@ -24,7 +24,10 @@ import {
   Flame,
   Loader2,
   Wifi,
-  WifiOff
+  WifiOff,
+  Minus,
+  Plus,
+  Save
 } from "lucide-react";
 
 type KioskSearchParams = {
@@ -157,16 +160,55 @@ function MedicalKioskPage() {
 
   const startAntisepticFn = useServerFn(startAntisepticNow);
   const toggleHeaterFn = useServerFn(toggleHeaterNow);
+  const updateSettingsFn = useServerFn(updateDeviceSettings);
   const [heaterLoading, setHeaterLoading] = useState(false);
+  const [savingHeaterOff, setSavingHeaterOff] = useState(false);
+  const [heaterOffInput, setHeaterOffInput] = useState<string>("37");
   const isHeaterOn = Boolean(vitals.heaterManualOn);
+
+  const savedHeaterOffC = Number(selectedDeviceObj?.heater_off_c ?? 37);
+
+  useEffect(() => {
+    if (selectedDeviceObj?.heater_off_c != null) {
+      setHeaterOffInput(String(selectedDeviceObj.heater_off_c));
+    }
+  }, [selectedDeviceObj?.device_id, selectedDeviceObj?.heater_off_c]);
+
+  const handleSaveHeaterOff = async (nextVal?: number) => {
+    const val = nextVal !== undefined ? nextVal : Number(heaterOffInput);
+    if (!Number.isFinite(val) || val < 10 || val > 90) {
+      toast.error("Harorat 10°C dan 90°C gacha bo'lishi kerak");
+      return;
+    }
+    const clamped = Math.round(val * 10) / 10;
+    setHeaterOffInput(String(clamped));
+    setSavingHeaterOff(true);
+    try {
+      await updateSettingsFn({ data: { deviceId: selectedDevice, heaterOffC: clamped } });
+      refetchDevices();
+      toast.success(`O'chirish harorati ${clamped}°C qilib saqlandi`);
+    } catch (e: any) {
+      toast.error(e.message || "Saqlashda xatolik");
+    } finally {
+      setSavingHeaterOff(false);
+    }
+  };
 
   // Isitgichni yoqish / o'chirish (Sayt tugmasi orqali)
   const handleToggleHeater = async () => {
+    if (!isHeaterOn && isOnline && vitals.waterTemp && vitals.waterTemp >= savedHeaterOffC) {
+      toast.warning(`Suv harorati (${vitals.waterTemp.toFixed(1)}°C) belgilangan ${savedHeaterOffC}°C chegaradan yuqori. Avval yuqori chegarani oshiring.`);
+      return;
+    }
     setHeaterLoading(true);
     try {
       const res = await toggleHeaterFn({ data: { deviceId: selectedDevice } });
       refetch();
-      toast.success(res.heaterOn ? "🔥 Suvni qizdirish yoqildi! (MOSFET 18)" : "Suvni qizdirish to'xtatildi.");
+      toast.success(
+        res.heaterOn
+          ? `🔥 Suvni qizdirish yoqildi! (${savedHeaterOffC}°C da avtomatik o'chadi)`
+          : "Suvni qizdirish to'xtatildi."
+      );
     } catch (e: any) {
       toast.error(e.message || "Xatolik yuz berdi");
     } finally {
@@ -502,9 +544,58 @@ function MedicalKioskPage() {
             </Button>
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-slate-500 border-t border-slate-100 pt-3">
-            <span className="h-2.5 w-2.5 rounded-full bg-amber-500"></span>
-            <span>Avtomatik isitish chegarasi: 22°C - 24°C</span>
+          <div className="border-t border-slate-100 pt-3 space-y-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-xs font-medium text-slate-600">O'chirish harorati (maks):</span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => handleSaveHeaterOff(Math.max(10, Number(heaterOffInput || savedHeaterOffC) - 1))}
+                  disabled={savingHeaterOff}
+                  className="h-7 w-7 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 grid place-items-center transition-colors disabled:opacity-50"
+                  title="-1°C"
+                >
+                  <Minus className="h-3.5 w-3.5" />
+                </button>
+                <div className="relative flex items-center">
+                  <input
+                    type="number"
+                    min={10}
+                    max={90}
+                    step={0.5}
+                    value={heaterOffInput}
+                    onChange={(e) => setHeaterOffInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleSaveHeaterOff();
+                    }}
+                    className="w-16 h-7 rounded-lg border border-slate-200 bg-white px-2 pr-5 text-center text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  />
+                  <span className="pointer-events-none absolute right-1.5 text-[10px] font-semibold text-slate-400">°C</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleSaveHeaterOff(Math.min(90, Number(heaterOffInput || savedHeaterOffC) + 1))}
+                  disabled={savingHeaterOff}
+                  className="h-7 w-7 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 grid place-items-center transition-colors disabled:opacity-50"
+                  title="+1°C"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSaveHeaterOff()}
+                  disabled={savingHeaterOff}
+                  className="h-7 px-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 transition-colors disabled:opacity-50"
+                >
+                  {savingHeaterOff ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
+                  Saqlash
+                </button>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 text-[11px] text-slate-500">
+              <span className={`h-2 w-2 rounded-full ${isHeaterOn ? "bg-amber-500 animate-pulse" : "bg-slate-300"}`}></span>
+              <span>Tugma bilan yoqiladi · {savedHeaterOffC}°C ga yetganda avtomatik o'chadi</span>
+            </div>
           </div>
         </div>
 
