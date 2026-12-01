@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useParams, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Heart, Activity, Droplets, Thermometer, Save, Pill, AlertTriangle, Loader2, ChevronLeft, ChevronRight, RefreshCw, Bluetooth, Monitor } from "lucide-react";
+import { ArrowLeft, Heart, Activity, Droplets, Thermometer, Save, Pill, AlertTriangle, Loader2, ChevronLeft, ChevronRight, RefreshCw, Bluetooth, Monitor, Wifi, WifiOff } from "lucide-react";
 import { AppHeader } from "@/components/AppHeader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,7 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useLang } from "@/lib/i18n";
-import { simulateVitals, type Vitals, defaultVitals } from "@/lib/types";
+import { simulateVitals, type Vitals, defaultVitals, isDeviceOnline } from "@/lib/types";
 import { toast } from "sonner";
 import { useServerFn } from "@tanstack/react-start";
 import { requestBpMeasurement, startAntisepticNow, updateDeviceSettings, setDeviceAlertsArmed, toggleHeaterNow } from "@/lib/devices-bp.functions";
@@ -44,6 +44,12 @@ function PatientPage() {
     },
   });
 
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const tId = window.setInterval(() => setNow(Date.now()), 500);
+    return () => window.clearInterval(tId);
+  }, []);
+
   const patientQ = useQuery({
     queryKey: ["patient", id],
     queryFn: async () => {
@@ -51,7 +57,8 @@ function PatientPage() {
       if (error) throw error;
       return data;
     },
-    refetchInterval: 1500,
+    refetchInterval: 100,
+    refetchIntervalInBackground: false,
   });
 
   const checkupsQ = useQuery({
@@ -76,10 +83,14 @@ function PatientPage() {
     queryKey: ["device", deviceId],
     enabled: !!deviceId,
     queryFn: async () => {
-      const { data } = await supabase.from("devices").select("device_id, antiseptic_duration_s, heater_on_c, heater_off_c").eq("device_id", deviceId!).maybeSingle();
+      const { data } = await supabase.from("devices").select("device_id, antiseptic_duration_s, heater_on_c, heater_off_c, last_seen_at").eq("device_id", deviceId!).maybeSingle();
       return data;
     },
+    refetchInterval: 100,
+    refetchIntervalInBackground: false,
   });
+
+  const deviceOnline = isDeviceOnline(deviceQ.data?.last_seen_at, now);
 
   const antisepticQ = useQuery({
     queryKey: ["antiseptic", id],
@@ -472,7 +483,15 @@ function PatientPage() {
           <div>
             <h1 className="font-display text-2xl font-semibold sm:text-3xl">{patientQ.data.name}</h1>
             <p className="text-sm text-muted-foreground">{patientQ.data.age} · {patientQ.data.gender} · {patientQ.data.condition}</p>
-            <p className="mt-1 text-xs text-muted-foreground">{patientQ.data.device_id ? t.connectedTo(patientQ.data.device_id) : t.noCabin}</p>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <span>{patientQ.data.device_id ? t.connectedTo(patientQ.data.device_id) : t.noCabin}</span>
+              {patientQ.data.device_id && (
+                <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${deviceOnline ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"}`}>
+                  {deviceOnline ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
+                  {deviceOnline ? t.online : t.offline}
+                </span>
+              )}
+            </div>
           </div>
           <div className="flex flex-wrap gap-2">
             <Button 

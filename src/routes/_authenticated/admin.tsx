@@ -1,6 +1,6 @@
 import { createFileRoute, redirect, Link } from "@tanstack/react-router";
-import { useState } from "react";
-import { Plus, Trash2, Pencil, User as UserIcon, Loader2, Cpu, RefreshCw, Copy, BarChart3, Users, Usb, Monitor } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Plus, Trash2, Pencil, User as UserIcon, Loader2, Cpu, RefreshCw, Copy, BarChart3, Users, Usb, Monitor, Wifi, WifiOff } from "lucide-react";
 import { AppHeader } from "@/components/AppHeader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,6 +15,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useServerFn } from "@tanstack/react-start";
 import { createNurse, deleteNurse, updateNurseProfile } from "@/lib/nurses.functions";
 import { createDevice, rotateDeviceToken } from "@/lib/devices.functions";
+import { isDeviceOnline } from "@/lib/types";
 import { useLang } from "@/lib/i18n";
 import { toast } from "sonner";
 
@@ -293,6 +294,12 @@ function DevicesTab() {
   const [usbForm, setUsbForm] = useState({ deviceId: "", token: "", ssid: "", pass: "" });
   const [usbStatus, setUsbStatus] = useState("");
   const [usbLoading, setUsbLoading] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 500);
+    return () => window.clearInterval(id);
+  }, []);
 
   const devicesQ = useQuery({
     queryKey: ["admin-devices"],
@@ -300,6 +307,8 @@ function DevicesTab() {
       const { data } = await supabase.from("devices").select("device_id, label, assigned_patient_id, last_seen_at, created_at").order("created_at", { ascending: false });
       return data ?? [];
     },
+    refetchInterval: 100,
+    refetchIntervalInBackground: false,
   });
 
   const origin = typeof window !== "undefined" ? window.location.origin : "";
@@ -362,13 +371,19 @@ function DevicesTab() {
       )}
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {(devicesQ.data ?? []).map((d) => (
+        {(devicesQ.data ?? []).map((d) => {
+          const online = isDeviceOnline(d.last_seen_at, now);
+          return (
           <div key={d.device_id} className="card-elevated rounded-2xl p-4 flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Cpu className="h-4 w-4 text-medical" />
                   <div className="font-semibold">{d.device_id}</div>
+                  <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${online ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"}`}>
+                    {online ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
+                    {online ? "Online" : "Offline"}
+                  </span>
                 </div>
                 <Link to="/kiosk">
                   <Button size="sm" variant="ghost" className="h-7 text-xs text-blue-500">
@@ -395,7 +410,8 @@ function DevicesTab() {
               }}><RefreshCw className="mr-1.5 h-3 w-3" />Rotate token</Button>
             </div>
           </div>
-        ))}
+          );
+        })}
         {(devicesQ.data?.length ?? 0) === 0 && (
           <div className="col-span-full rounded-2xl border border-dashed py-12 text-center text-sm text-muted-foreground">No devices yet.</div>
         )}

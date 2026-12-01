@@ -26,6 +26,15 @@ export type Patient = {
   assigned_nurse_id: string | null;
 };
 
+export const DEVICE_OFFLINE_THRESHOLD_MS = 10_000; // 10 soniya ma'lumot kelmasa -> Offline
+
+export function isDeviceOnline(lastSeenAt?: string | null, nowMs: number = Date.now()): boolean {
+  if (!lastSeenAt) return false;
+  const ts = Date.parse(lastSeenAt);
+  if (!Number.isFinite(ts)) return false;
+  return nowMs - ts <= DEVICE_OFFLINE_THRESHOLD_MS;
+}
+
 export function defaultVitals(): Vitals {
   return { bpm: 72, spo2: 98, systolic: 120, diastolic: 78, bpPulse: 72, airTemp: 23, humidity: 45, waterTemp: 22, liquidEmpty: false, heaterManualOn: false, updatedAt: new Date().toISOString() };
 }

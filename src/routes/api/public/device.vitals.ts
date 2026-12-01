@@ -12,6 +12,12 @@ const BodySchema = z.object({
   liquid_empty: z.boolean().optional(),
 });
 
+// 0.1s tezkor so'rovlarda tarixiy jadvallar to'lib ketmasligi uchun eng so'nggi yozish vaqtlarini eslab turamiz
+const lastHistoryInsertMs = new Map<string, number>();
+const lastLiquidEventMs = new Map<string, number>();
+const HISTORY_INSERT_INTERVAL_MS = 5_000;
+const LIQUID_EVENT_INTERVAL_MS = 60_000;
+
 export const Route = createFileRoute("/api/public/device/vitals")({
   server: {
     handlers: {
@@ -42,7 +48,8 @@ export const Route = createFileRoute("/api/public/device/vitals")({
           return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: cors });
         }
         const b = parsed.data;
-        await supabaseAdmin.from("devices").update({ last_seen_at: new Date().toISOString() }).eq("device_id", deviceId);
+        const nowIso = new Date().toISOString();
+        const nowMs = Date.now();
 
         let patientId: string | null = device.assigned_patient_id ?? null;
         if (!patientId) {
@@ -54,13 +61,21 @@ export const Route = createFileRoute("/api/public/device/vitals")({
             .limit(1);
           if (pList?.[0]?.id) {
             patientId = pList[0].id;
-            await supabaseAdmin.from("devices").update({ assigned_patient_id: patientId }).eq("device_id", deviceId);
+            await supabaseAdmin.from("devices").update({ assigned_patient_id: patientId, last_seen_at: nowIso }).eq("device_id", deviceId);
+          } else {
+            await supabaseAdmin.from("devices").update({ last_seen_at: nowIso }).eq("device_id", deviceId);
           }
+        } else {
+          await supabaseAdmin.from("devices").update({ last_seen_at: nowIso }).eq("device_id", deviceId);
         }
+
+        let prevHeaterManualOn = false;
+        const dbTasks: PromiseLike<unknown>[] = [];
 
         if (patientId) {
           const { data: pData } = await supabaseAdmin.from("patients").select("current_vitals").eq("id", patientId).maybeSingle();
           const prevVitals = (pData?.current_vitals as any) || {};
+          prevHeaterManualOn = Boolean(prevVitals.heaterManualOn);
 
           const current = {
             bpm: (b.bpm && b.bpm > 0) ? b.bpm : (prevVitals.bpm || 0),
@@ -72,28 +87,34 @@ export const Route = createFileRoute("/api/public/device/vitals")({
             humidity: b.humidity !== undefined ? b.humidity : (prevVitals.humidity || 0),
             waterTemp: b.water_temp !== undefined ? b.water_temp : (prevVitals.waterTemp || 0),
             liquidEmpty: b.liquid_empty !== undefined ? Boolean(b.liquid_empty) : (prevVitals.liquidEmpty || false),
-            heaterManualOn: Boolean(prevVitals.heaterManualOn),
-            updatedAt: new Date().toISOString()
+            heaterManualOn: prevHeaterManualOn,
+            updatedAt: nowIso
           };
 
-          await supabaseAdmin.from("patients").update({ current_vitals: current }).eq("id", patientId);
+          dbTasks.push(supabaseAdmin.from("patients").update({ current_vitals: current }).eq("id", patientId));
 
-          if (b.liquid_empty) {
-            await supabaseAdmin.from("liquid_events").insert({ patient_id: patientId, device_id: deviceId });
+          if (b.liquid_empty && nowMs - (lastLiquidEventMs.get(deviceId) ?? 0) >= LIQUID_EVENT_INTERVAL_MS) {
+            lastLiquidEventMs.set(deviceId, nowMs);
+            dbTasks.push(supabaseAdmin.from("liquid_events").insert({ patient_id: patientId, device_id: deviceId }));
           }
         }
 
-        // Bemor biriktirilgan bo'lmasa ham, sensor ma'lumotlarini vitals jadvaliga saqlaymiz
-        await supabaseAdmin.from("vitals").insert({
-          patient_id: patientId ?? null,
-          device_id: deviceId,
-          bpm: b.bpm ?? null,
-          spo2: b.spo2 ?? null,
-          systolic: (b.systolic && b.systolic > 0) ? b.systolic : null,
-          diastolic: (b.diastolic && b.diastolic > 0) ? b.diastolic : null,
-          air_temp: b.air_temp ?? null,
-          humidity: b.humidity ?? null,
-        });
+        // Bemor biriktirilgan bo'lmasa ham, sensor ma'lumotlarini vitals jadvaliga saqlaymiz (har 5 soniyada 1 marta)
+        if (nowMs - (lastHistoryInsertMs.get(deviceId) ?? 0) >= HISTORY_INSERT_INTERVAL_MS) {
+          lastHistoryInsertMs.set(deviceId, nowMs);
+          dbTasks.push(
+            supabaseAdmin.from("vitals").insert({
+              patient_id: patientId ?? null,
+              device_id: deviceId,
+              bpm: b.bpm ?? null,
+              spo2: b.spo2 ?? null,
+              systolic: (b.systolic && b.systolic > 0) ? b.systolic : null,
+              diastolic: (b.diastolic && b.diastolic > 0) ? b.diastolic : null,
+              air_temp: b.air_temp ?? null,
+              humidity: b.humidity ?? null,
+            })
+          );
+        }
 
         // Commands: BP + antiseptic. Also return heater thresholds for the device.
         const dev = device as { bp_measure_requested?: boolean; antiseptic_start_requested?: boolean; antiseptic_duration_s?: number; heater_on_c?: number; heater_off_c?: number };
@@ -103,21 +124,24 @@ export const Route = createFileRoute("/api/public/device/vitals")({
         if (measureBp) updates.bp_measure_requested = false;
         if (startAntiseptic) updates.antiseptic_start_requested = false;
         if (Object.keys(updates).length) {
-          await supabaseAdmin.from("devices").update(updates).eq("device_id", deviceId);
+          dbTasks.push(supabaseAdmin.from("devices").update(updates).eq("device_id", deviceId));
         }
         if (startAntiseptic && patientId) {
-          await supabaseAdmin.from("antiseptic_events").insert({
-            patient_id: patientId,
-            device_id: deviceId,
-            duration_s: dev.antiseptic_duration_s ?? 15,
-            source: "web",
-          });
+          dbTasks.push(
+            supabaseAdmin.from("antiseptic_events").insert({
+              patient_id: patientId,
+              device_id: deviceId,
+              duration_s: dev.antiseptic_duration_s ?? 15,
+              source: "web",
+            })
+          );
         }
 
-        const heaterManual = Boolean(
-          (patientId && (await supabaseAdmin.from("patients").select("current_vitals").eq("id", patientId).maybeSingle()).data?.current_vitals?.heaterManualOn) ||
-          (device as any).heater_manual_on
-        );
+        if (dbTasks.length) {
+          await Promise.all(dbTasks);
+        }
+
+        const heaterManual = Boolean(prevHeaterManualOn || (device as any).heater_manual_on);
 
         return new Response(JSON.stringify({
           ok: true,

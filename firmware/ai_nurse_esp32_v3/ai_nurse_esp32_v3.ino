@@ -40,7 +40,7 @@
 #define API_HOST             "nurse-ai.onrender.com"
 #define API_PORT             443
 #define API_PATH             "/api/public/device/vitals"
-#define CLOUD_PERIOD_MS      1000
+#define CLOUD_PERIOD_MS      100   // 0.1 soniya (tezkor yangilanish)
 
 // ---- Pinlar ----
 #define PIN_BUZZER           33
@@ -59,9 +59,14 @@
 #define NTC_BETA             3950.0f
 #define ADC_MAX              4095.0f
 
+// NTC kuchlanish manbai (millivoltda):
+// - Agar NTC bo'lgichi 5V (VIN) ga ulangan bo'lsa: 5000.0f
+// - Agar NTC bo'lgichi 3.3V ga ulangan bo'lsa:     3300.0f
+#define NTC_VCC_MV           5000.0f
+
 // Ulanish sxemasi:
-// true:  3.3V -> 10k Rezistor -> PIN 34 -> NTC -> GND (Ko'p tarqalgan)
-// false: 3.3V -> NTC -> PIN 34 -> 10k Rezistor -> GND
+// true:  VCC -> 10k Rezistor -> PIN 34 -> NTC -> GND (Ko'p tarqalgan)
+// false: VCC -> NTC -> PIN 34 -> 10k Rezistor -> GND
 #define NTC_CONNECTED_TO_GND true
 
 #define LIQUID_PRESENT_LEVEL LOW
@@ -122,23 +127,35 @@ inline void beep(int ms) {
 }
 
 float readNtcTempC() {
-  uint32_t acc = 0;
-  for (int i = 0; i < 16; i++) { acc += analogRead(PIN_NTC); delay(1); }
-  float val = acc / 16.0f;
-  val = constrain(val, 1.0f, 4094.0f);
+  uint32_t mvAcc = 0;
+  for (int i = 0; i < 16; i++) {
+    mvAcc += analogReadMilliVolts(PIN_NTC);
+    delay(1);
+  }
+  float mv = mvAcc / 16.0f;
+  if (mv < 5.0f || mv >= NTC_VCC_MV - 5.0f) return 0.0f;
 
 #if NTC_CONNECTED_TO_GND
-  // 3.3V -> 10k Rezistor -> PIN 34 -> NTC -> GND
-  float r2 = NTC_R_SERIES * val / (ADC_MAX - val);
+  // VCC -> 10k Rezistor -> PIN 34 -> NTC -> GND
+  // Harorat oshganda NTC qarshiligi pasayadi -> mv pasayadi -> r2 pasayadi -> tempC OSHADI
+  float r2 = NTC_R_SERIES * mv / (NTC_VCC_MV - mv);
 #else
-  // 3.3V -> NTC -> PIN 34 -> 10k Rezistor -> GND
-  float r2 = NTC_R_SERIES * (ADC_MAX - val) / val;
+  // VCC -> NTC -> PIN 34 -> 10k Rezistor -> GND
+  float r2 = NTC_R_SERIES * (NTC_VCC_MV - mv) / mv;
 #endif
 
-  if (r2 <= 0.0f) return 25.0f;
+  if (r2 <= 0.0f) return 0.0f;
   float tK = 1.0f / (1.0f / (NTC_T_NOMINAL + 273.15f)
              + (1.0f / NTC_BETA) * logf(r2 / NTC_R_NOMINAL));
   float tempC = tK - 273.15f;
+
+  static unsigned long lastNtcLog = 0;
+  if (millis() - lastNtcLog > 3000) {
+    lastNtcLog = millis();
+    Serial.printf("[NTC 10K] mV: %.0f | R_ntc: %.0f Ohm | Harorat: %.1f C (VCC=%.0fmV)\n",
+                  mv, r2, tempC, NTC_VCC_MV);
+  }
+
   return constrain(tempC, -10.0f, 100.0f);
 }
 
@@ -260,27 +277,34 @@ void wifiConnect() {
 }
 
 // ========================= CLOUD POST =========================
+WiFiClientSecure cloudClient;
+HTTPClient       cloudHttp;
+bool             cloudClientConfigured = false;
+
 bool cloudPostOnce() {
   if (WiFi.status() != WL_CONNECTED) {
     wifiReady = false;
+    cloudClient.stop();
     return false;
   }
   wifiReady = true;
 
-  WiFiClientSecure client;
-  client.setInsecure();
-  HTTPClient http;
-  String url = String("https://") + API_HOST + API_PATH;
-  if (!http.begin(client, url)) return false;
+  if (!cloudClientConfigured) {
+    cloudClient.setInsecure();
+    cloudHttp.setReuse(true);
+    cloudClientConfigured = true;
+  }
 
-  http.addHeader("Content-Type", "application/json");
-  http.addHeader("x-device-id", device_id);
-  http.addHeader("x-device-token", pairing_token);
-  http.setTimeout(3000);
-  http.setReuse(true);
+  String url = String("https://") + API_HOST + API_PATH;
+  if (!cloudHttp.begin(cloudClient, url)) return false;
+
+  cloudHttp.setTimeout(2500);
+  cloudHttp.addHeader("Content-Type", "application/json");
+  cloudHttp.addHeader("x-device-id", device_id);
+  cloudHttp.addHeader("x-device-token", pairing_token);
 
   Vitals v;
-  if (xSemaphoreTake(stateMutex, pdMS_TO_TICKS(150)) == pdTRUE) {
+  if (xSemaphoreTake(stateMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
     v = vitals;
     xSemaphoreGive(stateMutex);
   }
@@ -290,16 +314,16 @@ bool cloudPostOnce() {
   if (v.spo2 > 0)      doc["spo2"]      = (int)v.spo2;
   if (v.airTemp != 0)  doc["air_temp"]  = v.airTemp;
   if (v.humidity != 0) doc["humidity"]  = v.humidity;
-  if (v.waterTemp > 0) doc["water_temp"] = v.waterTemp;
+  if (v.waterTemp != 0) doc["water_temp"] = v.waterTemp;
   doc["liquid_empty"] = v.liquidEmpty;
 
   String body;
   serializeJson(doc, body);
 
-  int code = http.POST(body);
+  int code = cloudHttp.POST(body);
   bool ok = (code == 200);
   if (ok) {
-    String resp = http.getString();
+    String resp = cloudHttp.getString();
     StaticJsonDocument<512> rdoc;
     DeserializationError err = deserializeJson(rdoc, resp);
     if (!err) {
@@ -309,15 +333,16 @@ bool cloudPostOnce() {
       }
       if (rdoc.containsKey("antiseptic_duration_s") && !antisepticRunning)
         antisepticDurationS = rdoc["antiseptic_duration_s"] | (int)antisepticDurationS;
-      if (rdoc.containsKey("heater_on_c"))     heaterOnC  = rdoc["heater_on_c"]  | (float)heaterOnC;
-      if (rdoc.containsKey("heater_off_c"))    heaterOffC = rdoc["heater_off_c"] | (float)heaterOffC;
+      if (rdoc.containsKey("heater_on_c"))      heaterOnC  = rdoc["heater_on_c"]  | (float)heaterOnC;
+      if (rdoc.containsKey("heater_off_c"))     heaterOffC = rdoc["heater_off_c"] | (float)heaterOffC;
       if (rdoc.containsKey("heater_manual_on")) heaterManualOn = rdoc["heater_manual_on"].as<bool>();
-      if (rdoc.containsKey("alerts_armed"))    alertsArmed = rdoc["alerts_armed"].as<bool>();
+      if (rdoc.containsKey("alerts_armed"))     alertsArmed = rdoc["alerts_armed"].as<bool>();
     }
   } else {
     Serial.printf("[CLOUD] POST xatosi: %d\n", code);
+    cloudClient.stop();
   }
-  http.end();
+  cloudHttp.end(); // setReuse(true) sababli TLS ulanish ochiq qoladi, faqat headerlar tozalanadi
   return ok;
 }
 
@@ -327,11 +352,11 @@ void cloudTask(void *pv) {
     if (wifiReady && millis() - lastPost >= CLOUD_PERIOD_MS) {
       lastPost = millis();
       cloudPostOnce();
-    } else if (!wifiReady && millis() - lastPost >= 10000) {
+    } else if (!wifiReady && millis() - lastPost >= 5000) {
       lastPost = millis();
       wifiConnect();
     }
-    vTaskDelay(pdMS_TO_TICKS(100));
+    vTaskDelay(pdMS_TO_TICKS(20));
   }
 }
 
@@ -397,8 +422,11 @@ void sensorTask(void *pv) {
 
 void envTask(void *pv) {
   unsigned long lastAhtRetry = 0;
+  unsigned long lastAhtRead  = 0;
+  unsigned long lastAhtLog   = 0;
+  unsigned long lastBeepMs   = 0;
   for (;;) {
-    // --- AHT10 ---
+    // --- AHT10 (har 500ms da o'qiladi) ---
     if (!ahtOk && millis() - lastAhtRetry > 4000) {
       lastAhtRetry = millis();
       if (xSemaphoreTake(i2cMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
@@ -408,18 +436,28 @@ void envTask(void *pv) {
       }
     }
 
-    if (ahtOk && xSemaphoreTake(i2cMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
-      sensors_event_t humidity, temp;
-      aht.getEvent(&humidity, &temp);
-      xSemaphoreGive(i2cMutex);
-      if (xSemaphoreTake(stateMutex, pdMS_TO_TICKS(150)) == pdTRUE) {
-        vitals.airTemp  = temp.temperature;
-        vitals.humidity = humidity.relative_humidity;
-        xSemaphoreGive(stateMutex);
+    if (ahtOk && millis() - lastAhtRead >= 500) {
+      lastAhtRead = millis();
+      if (xSemaphoreTake(i2cMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+        sensors_event_t humidity, temp;
+        bool ok = aht.getEvent(&humidity, &temp);
+        xSemaphoreGive(i2cMutex);
+        if (ok) {
+          if (xSemaphoreTake(stateMutex, pdMS_TO_TICKS(150)) == pdTRUE) {
+            vitals.airTemp  = temp.temperature;
+            vitals.humidity = humidity.relative_humidity;
+            xSemaphoreGive(stateMutex);
+          }
+          if (millis() - lastAhtLog > 3000) {
+            lastAhtLog = millis();
+            Serial.printf("[AHT10] Xona harorati: %.1f C | Namlik: %.1f %%\n",
+                          temp.temperature, humidity.relative_humidity);
+          }
+        }
       }
     }
 
-    // --- NTC suv harorati ---
+    // --- NTC suv harorati (har 100ms da yangilanadi) ---
     float wt = readNtcTempC();
     if (xSemaphoreTake(stateMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
       vitals.waterTemp = wt;
@@ -474,12 +512,15 @@ void envTask(void *pv) {
 
     if (empty) {
       antisepticServo.write(SERVO_RUN_DEG);
-      beep(150); delay(120); beep(150);
+      if (millis() - lastBeepMs >= 2000) {
+        lastBeepMs = millis();
+        beep(120);
+      }
     } else {
       if (!antisepticRunning) antisepticServo.write(SERVO_IDLE_DEG);
     }
 
-    vTaskDelay(pdMS_TO_TICKS(500));
+    vTaskDelay(pdMS_TO_TICKS(100));
   }
 }
 
@@ -493,6 +534,8 @@ void setup() {
   pinMode(PIN_HEATER_RELAY, OUTPUT); digitalWrite(PIN_HEATER_RELAY, SWITCH_OFF);
   pinMode(PIN_ANTISEPTIC, OUTPUT);   digitalWrite(PIN_ANTISEPTIC, SWITCH_OFF);
   pinMode(PIN_LIQUID, INPUT_PULLUP);
+  analogReadResolution(12);
+  analogSetPinAttenuation(PIN_NTC, ADC_11db);
 
   // MOSFET (IRFZ44N) ishga tushish testi
   Serial.println("[MOSFET TEST] PIN 18 va 19 sinovi boshlandi...");

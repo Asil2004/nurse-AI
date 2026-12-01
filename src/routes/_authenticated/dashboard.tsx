@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Plus, Search, Wifi, WifiOff, User as UserIcon, Loader2 } from "lucide-react";
 import { AppHeader } from "@/components/AppHeader";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useLang } from "@/lib/i18n";
+import { isDeviceOnline } from "@/lib/types";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
@@ -24,6 +25,12 @@ function Dashboard() {
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ name: "", age: 30, gender: "F", condition: "", device_id: null as string | null });
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 500);
+    return () => window.clearInterval(id);
+  }, []);
 
   const patientsQ = useQuery({
     queryKey: ["patients"],
@@ -32,6 +39,8 @@ function Dashboard() {
       if (error) throw error;
       return data;
     },
+    refetchInterval: 100,
+    refetchIntervalInBackground: false,
   });
 
   const devicesQ = useQuery({
@@ -40,6 +49,8 @@ function Dashboard() {
       const { data } = await supabase.from("devices").select("device_id, label, assigned_patient_id, last_seen_at");
       return data ?? [];
     },
+    refetchInterval: 100,
+    refetchIntervalInBackground: false,
   });
 
   const profileQ = useQuery({
@@ -122,7 +133,10 @@ function Dashboard() {
         )}
 
         <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {patients.map((p) => (
+          {patients.map((p) => {
+            const dev = p.device_id ? devices.find((d) => d.device_id === p.device_id) : null;
+            const online = isDeviceOnline(dev?.last_seen_at, now);
+            return (
             <div key={p.id} className="card-elevated rounded-2xl p-5">
               <div className="flex items-start gap-3">
                 <div className="grid h-12 w-12 place-items-center rounded-xl bg-medical-soft text-medical">
@@ -132,9 +146,9 @@ function Dashboard() {
                   <div className="truncate font-semibold">{p.name}</div>
                   <div className="text-xs text-muted-foreground">{p.age} · {p.gender} · {p.condition || "—"}</div>
                 </div>
-                <div className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${p.device_id ? "bg-emerald-100 text-emerald-700" : "bg-muted text-muted-foreground"}`}>
-                  {p.device_id ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
-                  {p.device_id ? t.online : t.offline}
+                <div className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${online ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"}`}>
+                  {online ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
+                  {online ? t.online : t.offline}
                 </div>
               </div>
               <div className="mt-4 space-y-2">
@@ -153,7 +167,8 @@ function Dashboard() {
                 </Link>
               </div>
             </div>
-          ))}
+            );
+          })}
           {!patientsQ.isLoading && patients.length === 0 && (
             <div className="col-span-full rounded-2xl border border-dashed border-border py-16 text-center text-sm text-muted-foreground">
               {t.noPatients}

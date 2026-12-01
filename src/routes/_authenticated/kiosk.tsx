@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { useServerFn } from "@tanstack/react-start";
 import { startAntisepticNow, toggleHeaterNow } from "@/lib/devices-bp.functions";
+import { isDeviceOnline } from "@/lib/types";
 import { 
   Heart, 
   Wind, 
@@ -21,7 +22,9 @@ import {
   ShieldCheck,
   CheckCircle2,
   Flame,
-  Loader2
+  Loader2,
+  Wifi,
+  WifiOff
 } from "lucide-react";
 
 type KioskSearchParams = {
@@ -49,32 +52,40 @@ function MedicalKioskPage() {
   const [antisepticLoading, setAntisepticLoading] = useState(false);
   const [bleReading, setBleReading] = useState<{ sys?: number; dia?: number; pul?: number } | null>(null);
   const [bleConnecting, setBleConnecting] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
 
-  // Qurilmalar ro'yxati
-  const { data: devices } = useQuery({
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 500);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // Qurilmalar ro'yxati (har 0.1 soniyada yangilanadi — last_seen_at / online holati uchun)
+  const { data: devices, refetch: refetchDevices } = useQuery({
     queryKey: ["kiosk-devices"],
     queryFn: async () => {
       const { data } = await supabase.from("devices").select("*");
       return data ?? [];
     },
+    refetchInterval: 100,
+    refetchIntervalInBackground: false,
   });
 
-  // Bemor ma'lumotlari (patientId bo'lsa ID bo'yicha, aks holda deviceId bo'yicha)
+  const selectedDeviceObj = (devices || []).find((d) => d.device_id === selectedDevice) ?? null;
+  const isOnline = isDeviceOnline(selectedDeviceObj?.last_seen_at, now);
+
+  // Bemor ma'lumotlari (patientId bo'lsa ID bo'yicha, aks holda deviceId bo'yicha, har 0.1 soniyada)
   const { data: currentPatient, refetch } = useQuery({
-    queryKey: ["kiosk-patient", search.patientId, selectedDevice],
+    queryKey: ["kiosk-patient", search.patientId, selectedDevice, selectedDeviceObj?.assigned_patient_id],
     queryFn: async () => {
       if (search.patientId) {
         const { data } = await supabase.from("patients").select("*").eq("id", search.patientId).maybeSingle();
         if (data?.device_id) setSelectedDevice(data.device_id);
         return data;
       } else {
-        // 1. Agar qurilmaga biriktirilgan bemor ID si devices jadvalida mavjud bo'lsa
-        const { data: dev } = await supabase.from("devices").select("assigned_patient_id").eq("device_id", selectedDevice).maybeSingle();
-        if (dev?.assigned_patient_id) {
-          const { data: p } = await supabase.from("patients").select("*").eq("id", dev.assigned_patient_id).maybeSingle();
+        if (selectedDeviceObj?.assigned_patient_id) {
+          const { data: p } = await supabase.from("patients").select("*").eq("id", selectedDeviceObj.assigned_patient_id).maybeSingle();
           if (p) return p;
         }
-        // 2. device_id bo'yicha oxirgi bemorni olish (bir nechta bemor bir xil kassa/kabinaga yozilgan bo'lsa ham xato bermasligi uchun limit(1))
         const { data: pList } = await supabase
           .from("patients")
           .select("*")
@@ -84,10 +95,11 @@ function MedicalKioskPage() {
         return pList?.[0] || null;
       }
     },
-    refetchInterval: 1000,
+    refetchInterval: 100,
+    refetchIntervalInBackground: false,
   });
 
-  // Realtime yangilanish
+  // Realtime yangilanish (patients + devices)
   useEffect(() => {
     const channel = supabase
       .channel("kiosk-realtime")
@@ -96,12 +108,17 @@ function MedicalKioskPage() {
         { event: "*", schema: "public", table: "patients" },
         () => refetch()
       )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "devices" },
+        () => refetchDevices()
+      )
       .subscribe();
 
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [refetch]);
+  }, [refetch, refetchDevices]);
 
   // Agar bemor biriktirilmagan bo'lsa ham kabinaning jismoniy sensorlaridan (vitals jadvali) oxirgi ko'rsatkichlarni olish
   const { data: cabinFallbackVitals } = useQuery({
@@ -116,11 +133,12 @@ function MedicalKioskPage() {
         .limit(1);
       return data?.[0] || null;
     },
-    refetchInterval: 1000,
+    refetchInterval: 100,
+    refetchIntervalInBackground: false,
     enabled: !currentPatient,
   });
 
-  const vitals = (currentPatient?.current_vitals as any) || (cabinFallbackVitals ? {
+  const rawVitals = (currentPatient?.current_vitals as any) || (cabinFallbackVitals ? {
     bpm: cabinFallbackVitals.bpm || 0,
     spo2: cabinFallbackVitals.spo2 || 0,
     airTemp: cabinFallbackVitals.air_temp || 0,
@@ -128,6 +146,14 @@ function MedicalKioskPage() {
     systolic: cabinFallbackVitals.systolic || 0,
     diastolic: cabinFallbackVitals.diastolic || 0,
   } : {});
+
+  // Qurilma oflayn bo'lsa, eski sensor qiymatlarini ko'rsatmaslik uchun faqat qon bosimi/manual tugma qoladi
+  const vitals = isOnline ? rawVitals : {
+    systolic: rawVitals.systolic || 0,
+    diastolic: rawVitals.diastolic || 0,
+    bpPulse: rawVitals.bpPulse || 0,
+    heaterManualOn: Boolean(rawVitals.heaterManualOn),
+  };
 
   const startAntisepticFn = useServerFn(startAntisepticNow);
   const toggleHeaterFn = useServerFn(toggleHeaterNow);
@@ -223,7 +249,7 @@ function MedicalKioskPage() {
         if (currentPatient?.id) {
           await supabase.from("patients").update({
             current_vitals: {
-              ...vitals,
+              ...rawVitals,
               systolic: sys,
               diastolic: dia,
               ...(pul > 0 ? { bpPulse: pul, bpm: pul } : {}),
@@ -269,10 +295,20 @@ function MedicalKioskPage() {
           <div className="h-10 w-px bg-slate-200 hidden sm:block mx-1"></div>
 
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">AI NURSE</h1>
               <span className="bg-sky-100 text-sky-700 text-xs font-semibold px-2.5 py-0.5 rounded-full">
                 PALATA MONITORI
+              </span>
+              <span
+                className={`inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-0.5 rounded-full ${
+                  isOnline
+                    ? "bg-emerald-100 text-emerald-700"
+                    : "bg-rose-100 text-rose-700"
+                }`}
+              >
+                {isOnline ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
+                {isOnline ? "ONLINE" : "OFFLINE"}
               </span>
             </div>
             <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
@@ -474,30 +510,54 @@ function MedicalKioskPage() {
 
         {/* 6. Suyuqlik Datchigi (XKC-Y28) */}
         <div className={`rounded-3xl p-6 sm:p-7 border shadow-sm flex flex-col justify-between relative overflow-hidden transition-all ${
-          vitals.liquidEmpty 
-            ? "bg-rose-50 border-rose-300 text-rose-900" 
-            : "bg-white border-slate-200 text-slate-800"
+          !isOnline
+            ? "bg-slate-50 border-slate-200 text-slate-500"
+            : vitals.liquidEmpty 
+              ? "bg-rose-50 border-rose-300 text-rose-900" 
+              : "bg-white border-slate-200 text-slate-800"
         }`}>
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <div className={`p-2 rounded-xl ${vitals.liquidEmpty ? "bg-rose-200 text-rose-700" : "bg-emerald-50 text-emerald-600"}`}>
+              <div className={`p-2 rounded-xl ${
+                !isOnline
+                  ? "bg-slate-200 text-slate-500"
+                  : vitals.liquidEmpty
+                    ? "bg-rose-200 text-rose-700"
+                    : "bg-emerald-50 text-emerald-600"
+              }`}>
                 <AlertTriangle className="h-5 w-5" />
               </div>
               <span className="text-sm font-bold tracking-wide uppercase">Suyuqlik / Dori</span>
             </div>
-            <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${vitals.liquidEmpty ? "bg-rose-200 text-rose-800" : "bg-emerald-50 text-emerald-700"}`}>
+            <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${
+              !isOnline
+                ? "bg-slate-200 text-slate-600"
+                : vitals.liquidEmpty
+                  ? "bg-rose-200 text-rose-800"
+                  : "bg-emerald-50 text-emerald-700"
+            }`}>
               XKC-Y28
             </span>
           </div>
 
           <div className="my-5">
-            <div className={`text-3xl sm:text-4xl font-extrabold tracking-tight ${vitals.liquidEmpty ? "text-rose-600 animate-pulse" : "text-emerald-600"}`}>
-              {vitals.liquidEmpty ? "TUGADI! (Xavf)" : "Yetarli (Normal)"}
+            <div className={`text-3xl sm:text-4xl font-extrabold tracking-tight ${
+              !isOnline
+                ? "text-slate-400"
+                : vitals.liquidEmpty
+                  ? "text-rose-600 animate-pulse"
+                  : "text-emerald-600"
+            }`}>
+              {!isOnline ? "Oflayn" : vitals.liquidEmpty ? "TUGADI! (Xavf)" : "Yetarli (Normal)"}
             </div>
           </div>
 
           <div className="text-xs text-slate-500 border-t border-slate-100 pt-3">
-            {vitals.liquidEmpty ? "Klapan avtomatik tarzda yopildi" : "Suyuqlik me'yorida ta'minlanmoqda"}
+            {!isOnline
+              ? "Qurilma o'chiq yoki Wi-Fi uzilgan"
+              : vitals.liquidEmpty
+                ? "Klapan avtomatik tarzda yopildi"
+                : "Suyuqlik me'yorida ta'minlanmoqda"}
           </div>
         </div>
 
@@ -505,9 +565,18 @@ function MedicalKioskPage() {
 
       {/* Pastki Harakatlar Paneli */}
       <div className="bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-slate-200/80 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-2 text-xs text-slate-500">
-          <ShieldCheck className="h-4 w-4 text-emerald-600" />
-          <span>AI Nurse Smart Cabin tizimi faol va xavfsiz ishlamoqda</span>
+        <div className={`flex items-center gap-2 text-xs ${isOnline ? "text-slate-500" : "text-rose-600 font-semibold"}`}>
+          {isOnline ? (
+            <>
+              <ShieldCheck className="h-4 w-4 text-emerald-600" />
+              <span>AI Nurse Smart Cabin tizimi faol (Online) · 0.1s yangilanish</span>
+            </>
+          ) : (
+            <>
+              <WifiOff className="h-4 w-4 text-rose-600" />
+              <span>Qurilma oflayn (Wi-Fi uzilgan yoki o'chiq) — ma'lumot kelmayapti</span>
+            </>
+          )}
         </div>
 
         <div className="flex items-center gap-3">
