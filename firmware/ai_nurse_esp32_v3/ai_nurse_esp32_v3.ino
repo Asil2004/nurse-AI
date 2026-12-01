@@ -73,12 +73,12 @@
 #define SERVO_IDLE_DEG       0
 #define SERVO_RUN_DEG        90
 
-// ========================= KALIT (MOSFET / RELYE) BOSHQARUVI =========================
-// IRFZ44N / IRF44Z N-kanal tranzistor (MOSFET):
-// Gate = HIGH (3.3V) berilganda ochiladi va tok o'tkazadi (YOQILADI).
-// Gate = LOW (0V) berilganda kanal yopiladi (O'CHIRILADI).
-#define SWITCH_ON            HIGH   // MOSFET uchun HIGH (1)
-#define SWITCH_OFF           LOW    // MOSFET uchun LOW (0)
+// ========================= KALIT (RELE MODULI — ACTIVE-LOW) =========================
+// Oddiy 5V/3.3V rele modullari (PIN 18 isitgich va PIN 19 antiseptik):
+// IN = LOW (0V) berilganda rele YOQILADI.
+// IN = HIGH (3.3V) berilganda rele O'CHIRILADI.
+#define SWITCH_ON            LOW    // Active-LOW rele uchun LOW (0) = YOQISH
+#define SWITCH_OFF           HIGH   // Active-LOW rele uchun HIGH (1) = O'CHIRISH
 #define RELAY_ON             SWITCH_ON
 #define RELAY_OFF            SWITCH_OFF
 
@@ -113,8 +113,8 @@ volatile float heaterOffC          = 37.0f; // Saytdan beriladigan yuqori o'chir
 volatile bool  heaterManualOn      = false; // Saytdagi tugma orqali qizdirish (pastki chegara yo'q)
 volatile bool  wifiReady           = false;
 
-TaskHandle_t   cloudTaskHandle     = NULL;
-unsigned long  antisepticStartedMs = 0;
+TaskHandle_t            cloudTaskHandle     = NULL;
+volatile unsigned long  antisepticStartedMs = 0;
 bool           maxSensorOk         = false;
 bool           ahtOk               = false;
 
@@ -164,16 +164,16 @@ void startAntiseptic(int durationS) {
   antisepticDurationS = durationS;
   digitalWrite(PIN_ANTISEPTIC, SWITCH_ON);
   antisepticServo.write(SERVO_RUN_DEG);
-  antisepticRunning = true;
   antisepticStartedMs = millis();
-  Serial.printf("[ANTISEPTIK] Ishga tushdi: %d s (MOSFET 19: HIGH)\n", durationS);
+  antisepticRunning = true;
+  Serial.printf("[ANTISEPTIK] Ishga tushdi: %d s (RELE 19: LOW)\n", durationS);
 }
 
 void stopAntiseptic() {
   digitalWrite(PIN_ANTISEPTIC, SWITCH_OFF);
   antisepticServo.write(SERVO_IDLE_DEG);
   antisepticRunning = false;
-  Serial.println("[ANTISEPTIK] To'xtatildi (MOSFET 19: LOW)");
+  Serial.println("[ANTISEPTIK] To'xtatildi (RELE 19: HIGH)");
 }
 
 void updateAntiseptic() {
@@ -465,7 +465,7 @@ void envTask(void *pv) {
       xSemaphoreGive(stateMutex);
     }
 
-    // --- Isitgich boshqaruvi (IRFZ44N MOSFET, PIN 18) ---
+    // --- Isitgich boshqaruvi (RELE MODULI, PIN 18) ---
     // Pastki chegara olib tashlangan: qizdirish FAQAT sayt tugmasi (heaterManualOn == true) bosilganda ishlaydi.
     // Suv harorati saytdan berilgan yuqori chegaraga (heaterOffC) yetganda avtomatik O'CHADI.
     bool shouldHeat = false;
@@ -473,7 +473,7 @@ void envTask(void *pv) {
       if (wt >= heaterOffC) {
         shouldHeat = false;
         heaterManualOn = false; // Yuqori haroratga yetdi -> qizdirishni to'xtatamiz
-        Serial.printf("[MOSFET 18] Belgilangan yuqori haroratga (%.1f C >= %.1f C) yetdi -> AVTO O'CHDI!\n",
+        Serial.printf("[RELE 18] Belgilangan yuqori haroratga (%.1f C >= %.1f C) yetdi -> AVTO O'CHDI!\n",
                       wt, heaterOffC);
       } else {
         shouldHeat = true;
@@ -490,18 +490,18 @@ void envTask(void *pv) {
     static unsigned long lastHeaterCheck = 0;
     if (millis() - lastHeaterCheck > 3000) {
       lastHeaterCheck = millis();
-      Serial.printf("[MOSFET 18 / ISITGICH] Suv: %.1f C | O'chirish chegarasi: %.1f C | Sayt tugmasi: %s | Holat: %s\n",
-                    wt, heaterOffC, heaterManualOn ? "YOQILGAN" : "O'CHIQ", heaterState ? "QIZDIRILMOQDA (HIGH)" : "O'CHIQ (LOW)");
+      Serial.printf("[RELE 18 / ISITGICH] Suv: %.1f C | O'chirish chegarasi: %.1f C | Sayt tugmasi: %s | Holat: %s\n",
+                    wt, heaterOffC, heaterManualOn ? "YOQILGAN" : "O'CHIQ", heaterState ? "LOW (YOQIQ)" : "HIGH (O'CHIQ)");
     }
 
     if (shouldHeat && !heaterState) {
       heaterState = true;
       digitalWrite(PIN_HEATER_RELAY, SWITCH_ON);
-      Serial.printf("[MOSFET 18] ISITGICH YOQILDI (Sayt tugmasi, maqsad: %.1f C, PIN 18 -> HIGH)\n", heaterOffC);
+      Serial.printf("[RELE 18] ISITGICH YOQILDI (Sayt tugmasi, maqsad: %.1f C, PIN 18 -> LOW (YOQIQ))\n", heaterOffC);
     } else if (!shouldHeat && heaterState) {
       heaterState = false;
       digitalWrite(PIN_HEATER_RELAY, SWITCH_OFF);
-      Serial.println("[MOSFET 18] ISITGICH O'CHIRILDI (PIN 18 -> LOW)");
+      Serial.println("[RELE 18] ISITGICH O'CHIRILDI (PIN 18 -> HIGH (O'CHIQ))");
     }
 
     // --- Suyuqlik datchigi (XKC-Y28, PIN 25) ---
@@ -550,8 +550,8 @@ void setup() {
   analogReadResolution(12);
   analogSetPinAttenuation(PIN_NTC, ADC_11db);
 
-  // MOSFET (IRFZ44N) ishga tushish testi
-  Serial.println("[MOSFET TEST] PIN 18 va 19 sinovi boshlandi...");
+  // Rele modullari (Active-LOW) ishga tushish testi
+  Serial.println("[RELE TEST] PIN 18 va 19 sinovi boshlandi...");
   digitalWrite(PIN_HEATER_RELAY, SWITCH_ON);
   delay(250);
   digitalWrite(PIN_HEATER_RELAY, SWITCH_OFF);
@@ -559,7 +559,7 @@ void setup() {
   digitalWrite(PIN_ANTISEPTIC, SWITCH_ON);
   delay(250);
   digitalWrite(PIN_ANTISEPTIC, SWITCH_OFF);
-  Serial.println("[MOSFET TEST] Tugadi (MOSFETlar dastlabki holatda O'CHIQ).\n");
+  Serial.println("[RELE TEST] Tugadi (Relelar dastlabki holatda O'CHIQ).\n");
 
   Wire.begin(PIN_SDA, PIN_SCL);
   Wire.setClock(400000);
