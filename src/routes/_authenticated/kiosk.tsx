@@ -75,6 +75,7 @@ function MedicalKioskPage() {
 
   const selectedDeviceObj = (devices || []).find((d) => d.device_id === selectedDevice) ?? null;
   const isOnline = isDeviceOnline(selectedDeviceObj?.last_seen_at, now);
+  const isAlertsArmed = Boolean((selectedDeviceObj as { alerts_armed?: boolean } | null)?.alerts_armed);
 
   // Bemor ma'lumotlari (patientId bo'lsa ID bo'yicha, aks holda deviceId bo'yicha, har 0.1 soniyada)
   const { data: currentPatient, refetch } = useQuery({
@@ -603,18 +604,22 @@ function MedicalKioskPage() {
         <div className={`rounded-3xl p-6 sm:p-7 border shadow-sm flex flex-col justify-between relative overflow-hidden transition-all ${
           !isOnline
             ? "bg-slate-50 border-slate-200 text-slate-500"
-            : vitals.liquidEmpty 
+            : vitals.liquidEmpty && isAlertsArmed
               ? "bg-rose-50 border-rose-300 text-rose-900" 
-              : "bg-white border-slate-200 text-slate-800"
+              : vitals.liquidEmpty
+                ? "bg-amber-50/70 border-amber-200 text-amber-900"
+                : "bg-white border-slate-200 text-slate-800"
         }`}>
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <div className={`p-2 rounded-xl ${
                 !isOnline
                   ? "bg-slate-200 text-slate-500"
-                  : vitals.liquidEmpty
+                  : vitals.liquidEmpty && isAlertsArmed
                     ? "bg-rose-200 text-rose-700"
-                    : "bg-emerald-50 text-emerald-600"
+                    : vitals.liquidEmpty
+                      ? "bg-amber-100 text-amber-700"
+                      : "bg-emerald-50 text-emerald-600"
               }`}>
                 <AlertTriangle className="h-5 w-5" />
               </div>
@@ -623,9 +628,11 @@ function MedicalKioskPage() {
             <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${
               !isOnline
                 ? "bg-slate-200 text-slate-600"
-                : vitals.liquidEmpty
+                : vitals.liquidEmpty && isAlertsArmed
                   ? "bg-rose-200 text-rose-800"
-                  : "bg-emerald-50 text-emerald-700"
+                  : vitals.liquidEmpty
+                    ? "bg-amber-100 text-amber-800"
+                    : "bg-emerald-50 text-emerald-700"
             }`}>
               XKC-Y28
             </span>
@@ -635,20 +642,30 @@ function MedicalKioskPage() {
             <div className={`text-3xl sm:text-4xl font-extrabold tracking-tight ${
               !isOnline
                 ? "text-slate-400"
-                : vitals.liquidEmpty
+                : vitals.liquidEmpty && isAlertsArmed
                   ? "text-rose-600 animate-pulse"
-                  : "text-emerald-600"
+                  : vitals.liquidEmpty
+                    ? "text-amber-700"
+                    : "text-emerald-600"
             }`}>
-              {!isOnline ? "Oflayn" : vitals.liquidEmpty ? "TUGADI! (Xavf)" : "Yetarli (Normal)"}
+              {!isOnline
+                ? "Oflayn"
+                : vitals.liquidEmpty && isAlertsArmed
+                  ? "TUGADI! (Xavf)"
+                  : vitals.liquidEmpty
+                    ? "Suyuqlik yo'q (Ogohlantirish o'chiq)"
+                    : "Yetarli (Normal)"}
             </div>
           </div>
 
           <div className="text-xs text-slate-500 border-t border-slate-100 pt-3">
             {!isOnline
               ? "Qurilma o'chiq yoki Wi-Fi uzilgan"
-              : vitals.liquidEmpty
+              : vitals.liquidEmpty && isAlertsArmed
                 ? "Klapan avtomatik tarzda yopildi"
-                : "Suyuqlik me'yorida ta'minlanmoqda"}
+                : vitals.liquidEmpty
+                  ? "Dori quyish bosilganda ogohlantirish yoqiladi"
+                  : "Suyuqlik me'yorida ta'minlanmoqda"}
           </div>
         </div>
 

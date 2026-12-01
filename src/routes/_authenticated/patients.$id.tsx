@@ -83,7 +83,7 @@ function PatientPage() {
     queryKey: ["device", deviceId],
     enabled: !!deviceId,
     queryFn: async () => {
-      const { data } = await supabase.from("devices").select("device_id, antiseptic_duration_s, heater_off_c, last_seen_at").eq("device_id", deviceId!).maybeSingle();
+      const { data } = await supabase.from("devices").select("device_id, antiseptic_duration_s, heater_off_c, last_seen_at, alerts_armed").eq("device_id", deviceId!).maybeSingle();
       return data;
     },
     refetchInterval: 100,
@@ -122,6 +122,23 @@ function PatientPage() {
   useEffect(() => { alertsArmedRef.current = alertsArmed; }, [alertsArmed]);
 
   useEffect(() => {
+    if (deviceQ.data?.alerts_armed !== undefined) {
+      const armed = Boolean(deviceQ.data.alerts_armed);
+      setAlertsArmed(armed);
+      alertsArmedRef.current = armed;
+      if (!armed) {
+        setAlert(null);
+      }
+    }
+  }, [deviceQ.data?.device_id, deviceQ.data?.alerts_armed]);
+
+  useEffect(() => {
+    if (alertsArmed && deviceOnline && vitals.liquidEmpty && !alert) {
+      setAlert({ ts: vitals.updatedAt || new Date().toISOString(), id: `live-${Date.now()}` });
+    }
+  }, [alertsArmed, deviceOnline, vitals.liquidEmpty, vitals.updatedAt, alert]);
+
+  useEffect(() => {
     if (patientQ.data) {
       const v = (patientQ.data.current_vitals as unknown as Vitals | null) ?? defaultVitals();
       setVitals(v);
@@ -139,6 +156,7 @@ function PatientPage() {
         if (row.current_vitals) setVitals(row.current_vitals);
       })
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "liquid_events", filter: `patient_id=eq.${id}` }, (payload) => {
+        if (!alertsArmedRef.current) return;
         const row = payload.new as { id: string; empty_at: string; acknowledged_at: string | null };
         if (!row.acknowledged_at) setAlert({ ts: row.empty_at, id: row.id });
       })
@@ -267,15 +285,20 @@ function PatientPage() {
   const setAlertsArmedFn = useServerFn(setDeviceAlertsArmed);
 
   const acknowledgeAlert = async () => {
-    if (!alert) return;
-    if (!alert.id.startsWith("local-")) {
-      await supabase.from("liquid_events").update({ acknowledged_at: new Date().toISOString(), acknowledged_by: ctx.user.id }).eq("id", alert.id);
-    }
-    setAlert(null);
+    alertsArmedRef.current = false;
     setAlertsArmed(false);
+    setAlert(null);
+    await supabase
+      .from("liquid_events")
+      .update({ acknowledged_at: new Date().toISOString(), acknowledged_by: ctx.user.id })
+      .eq("patient_id", id)
+      .is("acknowledged_at", null);
     const devId = patientQ.data?.device_id;
     if (devId) {
-      try { await setAlertsArmedFn({ data: { deviceId: devId, armed: false } }); } catch { /* ignore */ }
+      try {
+        await setAlertsArmedFn({ data: { deviceId: devId, armed: false } });
+        qc.invalidateQueries({ queryKey: ["device", devId] });
+      } catch { /* ignore */ }
     }
   };
 
@@ -298,11 +321,15 @@ function PatientPage() {
 
   const logMed = async () => {
     primeAudio();
+    alertsArmedRef.current = true;
     setAlertsArmed(true);
     await supabase.from("medication_logs").insert({ patient_id: id, nurse_id: ctx.user.id });
     const devId = patientQ.data?.device_id;
     if (devId) {
-      try { await setAlertsArmedFn({ data: { deviceId: devId, armed: true } }); } catch { /* ignore */ }
+      try {
+        await setAlertsArmedFn({ data: { deviceId: devId, armed: true } });
+        qc.invalidateQueries({ queryKey: ["device", devId] });
+      } catch { /* ignore */ }
     }
     qc.invalidateQueries({ queryKey: ["meds", id] });
     toast.success(t.medicationLogged);
@@ -490,10 +517,15 @@ function PatientPage() {
             <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               <span>{patientQ.data.device_id ? t.connectedTo(patientQ.data.device_id) : t.noCabin}</span>
               {patientQ.data.device_id && (
-                <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${deviceOnline ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"}`}>
-                  {deviceOnline ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
-                  {deviceOnline ? t.online : t.offline}
-                </span>
+                <>
+                  <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${deviceOnline ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"}`}>
+                    {deviceOnline ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
+                    {deviceOnline ? t.online : t.offline}
+                  </span>
+                  <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${alertsArmed ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-600"}`}>
+                    {alertsArmed ? "🔔 Ogohlantirish: FAOL" : "🔕 Ogohlantirish: O'CHIQ"}
+                  </span>
+                </>
               )}
             </div>
           </div>

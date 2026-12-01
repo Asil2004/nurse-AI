@@ -14,9 +14,8 @@ const BodySchema = z.object({
 
 // 0.1s tezkor so'rovlarda tarixiy jadvallar to'lib ketmasligi uchun eng so'nggi yozish vaqtlarini eslab turamiz
 const lastHistoryInsertMs = new Map<string, number>();
-const lastLiquidEventMs = new Map<string, number>();
+const activeLiquidAlertDevices = new Set<string>();
 const HISTORY_INSERT_INTERVAL_MS = 5_000;
-const LIQUID_EVENT_INTERVAL_MS = 60_000;
 
 export const Route = createFileRoute("/api/public/device/vitals")({
   server: {
@@ -69,8 +68,13 @@ export const Route = createFileRoute("/api/public/device/vitals")({
           await supabaseAdmin.from("devices").update({ last_seen_at: nowIso }).eq("device_id", deviceId);
         }
 
-        const dev = device as { bp_measure_requested?: boolean; antiseptic_start_requested?: boolean; antiseptic_duration_s?: number; heater_off_c?: number; heater_manual_on?: boolean };
+        const dev = device as { bp_measure_requested?: boolean; antiseptic_start_requested?: boolean; antiseptic_duration_s?: number; heater_off_c?: number; heater_manual_on?: boolean; alerts_armed?: boolean };
         const heaterOffC = Number(dev.heater_off_c ?? 37);
+        const alertsArmed = Boolean(dev.alerts_armed);
+
+        if (!alertsArmed) {
+          activeLiquidAlertDevices.delete(deviceId);
+        }
 
         let prevHeaterManualOn = false;
         let autoTurnedOffHeater = false;
@@ -105,9 +109,13 @@ export const Route = createFileRoute("/api/public/device/vitals")({
 
           dbTasks.push(supabaseAdmin.from("patients").update({ current_vitals: current }).eq("id", patientId));
 
-          if (b.liquid_empty && nowMs - (lastLiquidEventMs.get(deviceId) ?? 0) >= LIQUID_EVENT_INTERVAL_MS) {
-            lastLiquidEventMs.set(deviceId, nowMs);
-            dbTasks.push(supabaseAdmin.from("liquid_events").insert({ patient_id: patientId, device_id: deviceId }));
+          if (alertsArmed && b.liquid_empty) {
+            if (!activeLiquidAlertDevices.has(deviceId)) {
+              activeLiquidAlertDevices.add(deviceId);
+              dbTasks.push(supabaseAdmin.from("liquid_events").insert({ patient_id: patientId, device_id: deviceId }));
+            }
+          } else if (b.liquid_empty === false) {
+            activeLiquidAlertDevices.delete(deviceId);
           }
         } else {
           prevHeaterManualOn = Boolean(dev.heater_manual_on);
@@ -178,7 +186,7 @@ export const Route = createFileRoute("/api/public/device/vitals")({
           heater_manual_on: heaterManual,
           antiseptic_duration_s: dev.antiseptic_duration_s ?? 15,
           heater_off_c: heaterOffC,
-          alerts_armed: (device as { alerts_armed?: boolean }).alerts_armed !== false,
+          alerts_armed: alertsArmed,
         }), { status: 200, headers: cors });
       },
     },

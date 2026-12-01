@@ -521,7 +521,7 @@ void envTask(void *pv) {
       xSemaphoreGive(stateMutex);
     }
 
-    if (empty) {
+    if (alertsArmed && empty) {
       antisepticServo.write(SERVO_RUN_DEG);
       if (millis() - lastBeepMs >= 2000) {
         lastBeepMs = millis();
