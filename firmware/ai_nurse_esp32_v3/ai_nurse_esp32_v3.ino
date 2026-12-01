@@ -35,7 +35,7 @@
 #define DEFAULT_WIFI_SSID    "cail"
 #define DEFAULT_WIFI_PASS    "12345678"
 #define DEFAULT_DEVICE_ID    "box1"
-#define DEFAULT_PAIRING_TOKEN "fec1748fbcf94e829561b32d9727169d"
+#define DEFAULT_PAIRING_TOKEN "6fe0f0ab6c104b109446120681afcad9"
 
 #define API_HOST             "nurse-ai.onrender.com"
 #define API_PORT             443
@@ -197,6 +197,9 @@ void loadConfig() {
 }
 
 void saveConfig(String newSsid, String newPass, String newDevId, String newToken) {
+  newSsid.trim();
+  newDevId.trim();
+  newToken.trim();
   preferences.begin("ai_nurse", false);
   if (newSsid.length() > 0)   preferences.putString("ssid", newSsid);
   if (newPass.length() > 0)   preferences.putString("pass", newPass);
@@ -535,8 +538,10 @@ void envTask(void *pv) {
 // ========================= SETUP =========================
 void setup() {
   Serial.begin(115200);
+  Serial.setTimeout(100);
   delay(300);
   Serial.println("\n--- AI NURSE CABIN FIRMWARE (v4) ---");
+  handleSerialCommands();
 
   pinMode(PIN_BUZZER, OUTPUT);       digitalWrite(PIN_BUZZER, LOW);
   pinMode(PIN_HEATER_RELAY, OUTPUT); digitalWrite(PIN_HEATER_RELAY, SWITCH_OFF);

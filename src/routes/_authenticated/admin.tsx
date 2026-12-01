@@ -438,22 +438,22 @@ function DevicesTab() {
               <Input value={usbForm.token} onChange={(e) => setUsbForm({ ...usbForm, token: e.target.value })} placeholder="Token..." className="font-mono text-xs" />
             </div>
             <div className="space-y-1.5">
-              <Label>Wi-Fi Nomi (SSID) *</Label>
-              <Input value={usbForm.ssid} onChange={(e) => setUsbForm({ ...usbForm, ssid: e.target.value })} placeholder="Wi-Fi nomini kiriting" />
+              <Label>Wi-Fi Nomi (SSID)</Label>
+              <Input value={usbForm.ssid} onChange={(e) => setUsbForm({ ...usbForm, ssid: e.target.value })} placeholder="Bo'sh qoldirilsa eski Wi-Fi saqlanadi" />
             </div>
             <div className="space-y-1.5">
-              <Label>Wi-Fi Paroli *</Label>
+              <Label>Wi-Fi Paroli</Label>
               <Input type="password" value={usbForm.pass} onChange={(e) => setUsbForm({ ...usbForm, pass: e.target.value })} placeholder="Wi-Fi paroli" />
             </div>
             {usbStatus && (
-              <div className="rounded-lg bg-blue-500/10 border border-blue-500/30 p-2 text-xs text-blue-400 font-medium">
+              <div className="rounded-lg bg-blue-500/10 border border-blue-500/30 p-2 text-xs text-blue-600 dark:text-blue-400 font-medium">
                 {usbStatus}
               </div>
             )}
           </div>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setUsbOpen(false)}>Bekor qilish</Button>
-            <Button onClick={handleFlash} disabled={usbLoading || !usbForm.ssid} className="bg-blue-600 hover:bg-blue-500">
+            <Button onClick={handleFlash} disabled={usbLoading || (!usbForm.ssid.trim() && !usbForm.token.trim())} className="bg-blue-600 hover:bg-blue-500">
               {usbLoading ? "Yozilmoqda..." : "🔌 ESP32 ga Yozish"}
             </Button>
           </DialogFooter>
