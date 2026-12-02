@@ -12,7 +12,8 @@ import { useLang } from "@/lib/i18n";
 import { simulateVitals, type Vitals, defaultVitals, isDeviceOnline } from "@/lib/types";
 import { toast } from "sonner";
 import { useServerFn } from "@tanstack/react-start";
-import { requestBpMeasurement, startAntisepticNow, updateDeviceSettings, setDeviceAlertsArmed, toggleHeaterNow } from "@/lib/devices-bp.functions";
+import { requestBpMeasurement, startAntisepticNow, updateDeviceSettings, setDeviceAlertsArmed, toggleHeaterNow, saveBpReading } from "@/lib/devices-bp.functions";
+import { connectRossmaxBle, type RossmaxConnection } from "@/lib/rossmax-ble";
 import { SprayCan, Flame } from "lucide-react";
 
 export const Route = createFileRoute("/_authenticated/patients/$id")({
@@ -165,61 +166,63 @@ function PatientPage() {
   }, [id]);
 
   const [bleConnecting, setBleConnecting] = useState(false);
+  const [bleConnected, setBleConnected] = useState(false);
+  const [bleStatus, setBleStatus] = useState<string>("");
+  const bleConnRef = useRef<RossmaxConnection | null>(null);
+  const saveBpFn = useServerFn(saveBpReading);
+  const deviceIdRef = useRef<string | null>(deviceId);
+  useEffect(() => { deviceIdRef.current = deviceId; }, [deviceId]);
+  useEffect(() => () => { bleConnRef.current?.disconnect(); }, []);
 
   const measureRossmaxDirect = async () => {
-    if (!("bluetooth" in navigator)) {
-      toast.error("Brauzeringiz Bluetooth'ni qo'llab-quvvatlamaydi (Google Chrome kerak)");
+    if (bleConnected && bleConnRef.current) {
+      bleConnRef.current.disconnect();
+      bleConnRef.current = null;
+      setBleConnected(false);
+      setBleStatus("");
       return;
     }
+
     setBleConnecting(true);
+    setBleStatus("Rossmax Z5 qidirilmoqda...");
     try {
       toast.info("Rossmax Z5 tonometrini yoqing...");
-      const device = await (navigator as any).bluetooth.requestDevice({
-        filters: [
-          { namePrefix: "ROSSMAX" },
-          { namePrefix: "Rossmax" },
-          { services: ["blood_pressure"] }
-        ],
-        optionalServices: ["blood_pressure", 0x1810, 0xFFF0]
+      const conn = await connectRossmaxBle({
+        onStatus: (msg) => setBleStatus(msg),
+        onDisconnect: () => {
+          bleConnRef.current = null;
+          setBleConnected(false);
+        },
+        onReading: async ({ sys, dia, pul }) => {
+          setVitals((v) => ({ ...v, systolic: sys, diastolic: dia, ...(pul > 0 ? { bpPulse: pul, bpm: pul } : {}) }));
+          setBleStatus(`Oxirgi natija: ${sys}/${dia} mmHg${pul > 0 ? ` · PUL ${pul}` : ""}`);
+          toast.success(`Qon bosimi aniqlandi: ${sys}/${dia} mmHg`);
+
+          try {
+            await saveBpFn({
+              data: {
+                patientId: id,
+                deviceId: deviceIdRef.current,
+                systolic: sys,
+                diastolic: dia,
+                pulse: pul || 0,
+              },
+            });
+            qc.invalidateQueries({ queryKey: ["patient", id] });
+          } catch (saveErr: any) {
+            toast.error("Natijani saqlashda xato: " + (saveErr?.message || ""));
+          }
+        },
       });
-
-      const server = await device.gatt.connect();
-      toast.success("Tonometr ulandi! O'lchov kutilmoqda...");
-
-      const service = await server.getPrimaryService("blood_pressure").catch(async () => {
-        return await server.getPrimaryService(0x1810);
-      });
-      const char = await service.getCharacteristic("blood_pressure_measurement").catch(async () => {
-        return await service.getCharacteristic(0x2A35);
-      });
-
-      await char.startNotifications();
-      char.addEventListener("characteristicvaluechanged", async (event: any) => {
-        const val = event.target.value;
-        const flags = val.getUint8(0);
-        const sys = Math.round(val.getUint16(1, true));
-        const dia = Math.round(val.getUint16(3, true));
-        const pul = val.byteLength >= 16 ? Math.round(val.getUint16(14, true)) : 0;
-
-        setVitals((v) => ({ ...v, systolic: sys, diastolic: dia, ...(pul > 0 ? { bpm: pul } : {}) }));
-        toast.success(`Qon bosimi aniqlandi: ${sys}/${dia} mmHg`);
-
-        await supabase.from("patients").update({
-          current_vitals: { ...vitals, systolic: sys, diastolic: dia, ...(pul > 0 ? { bpm: pul } : {}), updatedAt: new Date().toISOString() }
-        }).eq("id", id);
-
-        await supabase.from("vitals").insert({
-          patient_id: id,
-          device_id: deviceId,
-          systolic: sys,
-          diastolic: dia,
-          bpm: pul || null
-        });
-        qc.invalidateQueries({ queryKey: ["patient", id] });
-      });
+      bleConnRef.current = conn;
+      setBleConnected(true);
+      toast.success(`${conn.deviceName} ulandi! O'lchov kutilmoqda...`);
     } catch (err: any) {
-      if (err.name !== "NotFoundError") {
-        toast.error("Bluetooth xatosi: " + err.message);
+      if (err?.name !== "NotFoundError") {
+        setBleStatus(err?.message || "Ulanishda xatolik");
+        toast.error("Bluetooth xatosi: " + (err?.message || "Noma'lum xato"));
+      } else {
+        setBleStatus("");
       }
     } finally {
       setBleConnecting(false);
@@ -572,13 +575,22 @@ function PatientPage() {
             <Button 
               size="sm" 
               variant="secondary" 
-              className="mt-2 w-full rounded-full gap-1.5 bg-violet-50 text-violet-700 hover:bg-violet-100 dark:bg-violet-950/40 dark:text-violet-300" 
+              className={`mt-2 w-full rounded-full gap-1.5 ${
+                bleConnected
+                  ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-300"
+                  : "bg-violet-50 text-violet-700 hover:bg-violet-100 dark:bg-violet-950/40 dark:text-violet-300"
+              }`}
               onClick={measureRossmaxDirect} 
               disabled={bleConnecting}
             >
               {bleConnecting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Bluetooth className="h-3.5 w-3.5" />}
-              {bleConnecting ? "Ulanmoqda..." : "Bluetooth orqali qon bosimini o'lchash"}
+              {bleConnecting ? "Ulanmoqda..." : bleConnected ? "Rossmax ulangan (Uzish)" : "Bluetooth orqali qon bosimini o'lchash"}
             </Button>
+            {bleStatus && (
+              <div className="mt-1.5 text-center text-[11px] font-medium text-violet-700 dark:text-violet-300 truncate">
+                {bleStatus}
+              </div>
+            )}
           </VitalCard>
           <VitalCard title={t.cabinEnv} icon={<Thermometer className="h-4 w-4" />} tone="teal" onRefresh={autoMode ? () => refreshBlock("env") : undefined} refreshing={refreshingBlock === "env"} refreshLabel={t.getNewData}>
             <VitalRow label={t.airTemp} unit="°C" value={vitals.airTemp} onChange={(v) => setVitals({ ...vitals, airTemp: v })} readonly={autoMode} step={0.1} />

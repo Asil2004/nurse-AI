@@ -1,11 +1,12 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { useServerFn } from "@tanstack/react-start";
-import { startAntisepticNow, toggleHeaterNow, updateDeviceSettings } from "@/lib/devices-bp.functions";
+import { startAntisepticNow, toggleHeaterNow, updateDeviceSettings, saveBpReading } from "@/lib/devices-bp.functions";
+import { connectRossmaxBle, type RossmaxConnection } from "@/lib/rossmax-ble";
 import { isDeviceOnline } from "@/lib/types";
 import { 
   Heart, 
@@ -55,6 +56,9 @@ function MedicalKioskPage() {
   const [antisepticLoading, setAntisepticLoading] = useState(false);
   const [bleReading, setBleReading] = useState<{ sys?: number; dia?: number; pul?: number } | null>(null);
   const [bleConnecting, setBleConnecting] = useState(false);
+  const [bleConnected, setBleConnected] = useState(false);
+  const [bleStatus, setBleStatus] = useState<string>("");
+  const bleConnRef = useRef<RossmaxConnection | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -250,69 +254,66 @@ function MedicalKioskPage() {
     }
   };
 
+  const saveBpFn = useServerFn(saveBpReading);
+  const patientIdRef = useRef<string | undefined>(currentPatient?.id);
+  const selectedDeviceRef = useRef<string>(selectedDevice);
+  useEffect(() => { patientIdRef.current = currentPatient?.id; }, [currentPatient?.id]);
+  useEffect(() => { selectedDeviceRef.current = selectedDevice; }, [selectedDevice]);
+  useEffect(() => () => { bleConnRef.current?.disconnect(); }, []);
+
   // Rossmax Z5 Web Bluetooth
   const connectRossmax = async () => {
-    if (!("bluetooth" in navigator)) {
-      toast.error("Brauzeringiz Bluetooth'ni qo'llab-quvvatlamaydi (Google Chrome kerak)");
+    if (bleConnected && bleConnRef.current) {
+      bleConnRef.current.disconnect();
+      bleConnRef.current = null;
+      setBleConnected(false);
+      setBleStatus("");
       return;
     }
+
     setBleConnecting(true);
+    setBleStatus("Rossmax Z5 qidirilmoqda...");
     try {
       toast.info("Rossmax Z5 tonometrini yoqing...");
-      const device = await (navigator as any).bluetooth.requestDevice({
-        filters: [
-          { namePrefix: "ROSSMAX" },
-          { namePrefix: "Rossmax" },
-          { services: ["blood_pressure"] }
-        ],
-        optionalServices: ["blood_pressure", 0x1810, 0xFFF0]
-      });
+      const conn = await connectRossmaxBle({
+        onStatus: (msg) => setBleStatus(msg),
+        onDisconnect: () => {
+          bleConnRef.current = null;
+          setBleConnected(false);
+        },
+        onReading: async ({ sys, dia, pul }) => {
+          setBleReading({ sys, dia, pul });
+          setBleStatus(`Oxirgi natija: ${sys}/${dia} mmHg${pul > 0 ? ` · PUL ${pul}` : ""}`);
+          toast.success(`Qon bosimi: ${sys}/${dia} mmHg`);
 
-      const server = await device.gatt.connect();
-      toast.success("Tonometr ulandi! O'lchov kutilmoqda...");
-      
-      const service = await server.getPrimaryService("blood_pressure").catch(async () => {
-        return await server.getPrimaryService(0x1810);
-      });
-      const char = await service.getCharacteristic("blood_pressure_measurement").catch(async () => {
-        return await service.getCharacteristic(0x2A35);
-      });
-
-      await char.startNotifications();
-      char.addEventListener("characteristicvaluechanged", async (event: any) => {
-        const val = event.target.value;
-        const flags = val.getUint8(0);
-        const sys = Math.round(val.getUint16(1, true));
-        const dia = Math.round(val.getUint16(3, true));
-        const pul = val.byteLength >= 16 ? Math.round(val.getUint16(14, true)) : 0;
-
-        setBleReading({ sys, dia, pul });
-        toast.success(`Qon bosimi: ${sys}/${dia} mmHg`);
-
-        if (currentPatient?.id) {
-          await supabase.from("patients").update({
-            current_vitals: {
-              ...rawVitals,
-              systolic: sys,
-              diastolic: dia,
-              ...(pul > 0 ? { bpPulse: pul, bpm: pul } : {}),
-              updatedAt: new Date().toISOString()
+          const pid = patientIdRef.current;
+          if (pid) {
+            try {
+              await saveBpFn({
+                data: {
+                  patientId: pid,
+                  deviceId: selectedDeviceRef.current,
+                  systolic: sys,
+                  diastolic: dia,
+                  pulse: pul || 0,
+                },
+              });
+              refetch();
+            } catch (saveErr: any) {
+              toast.error("Natijani saqlashda xato: " + (saveErr?.message || ""));
             }
-          }).eq("id", currentPatient.id);
-
-          await supabase.from("vitals").insert({
-            patient_id: currentPatient.id,
-            device_id: selectedDevice,
-            systolic: sys,
-            diastolic: dia,
-            bpm: pul || null
-          });
-          refetch();
-        }
+          }
+        },
       });
+      bleConnRef.current = conn;
+      setBleConnected(true);
+      toast.success(`${conn.deviceName} ulandi! O'lchov kutilmoqda...`);
     } catch (err: any) {
-      if (err.name !== "NotFoundError") {
-        toast.error("Bluetooth xatosi: " + err.message);
+      if (err?.name !== "NotFoundError") {
+        setBleStatus(err?.message || "Ulanishda xatolik");
+        toast.error("Bluetooth xatosi: " + (err?.message || "Noma'lum xato"));
+      } else {
+        setBleStatus("");
       }
     } finally {
       setBleConnecting(false);
@@ -459,10 +460,14 @@ function MedicalKioskPage() {
               size="sm" 
               onClick={connectRossmax}
               disabled={bleConnecting}
-              className="rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold text-xs border border-indigo-200 gap-1.5 shadow-none"
+              className={`rounded-xl font-semibold text-xs border gap-1.5 shadow-none ${
+                bleConnected
+                  ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-300"
+                  : "bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border-indigo-200"
+              }`}
             >
               <Bluetooth className={`h-3.5 w-3.5 ${bleConnecting ? "animate-spin" : ""}`} />
-              {bleConnecting ? "Ulanmoqda..." : "Rossmax Ulanish"}
+              {bleConnecting ? "Ulanmoqda..." : bleConnected ? "Ulangan (Uzish)" : "Rossmax Ulanish"}
             </Button>
           </div>
 
@@ -473,10 +478,10 @@ function MedicalKioskPage() {
             <span className="text-base font-medium text-slate-400 ml-1">mmHg</span>
           </div>
 
-          <div className="flex items-center justify-between text-xs text-slate-500 border-t border-slate-100 pt-3">
-            <span>Rossmax Z5 (Bluetooth)</span>
+          <div className="flex items-center justify-between text-xs text-slate-500 border-t border-slate-100 pt-3 gap-2">
+            <span className="truncate">{bleStatus || "Rossmax Z5 (Bluetooth)"}</span>
             {(bleReading?.pul || vitals.bpPulse || vitals.bpm) ? (
-              <span className="font-semibold text-indigo-600">PUL: {bleReading?.pul || vitals.bpPulse || vitals.bpm} /min</span>
+              <span className="font-semibold text-indigo-600 shrink-0">PUL: {bleReading?.pul || vitals.bpPulse || vitals.bpm} /min</span>
             ) : null}
           </div>
         </div>
