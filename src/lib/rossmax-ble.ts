@@ -21,11 +21,20 @@ const OPTIONAL_SERVICES: (number | string)[] = [
   "blood_pressure",
   0x1810,
   0x180a,
+  0x180f,
   0x1805,
+  0x180d,
   0xfff0,
   0xffe0,
+  0xffe5,
+  0xffb0,
+  0xff00,
+  0xfee7,
+  0xae00,
   "49535343-fe7d-4ae5-8fa9-9fafd205e455", // Microchip / ISSC transparent UART
   "6e400001-b5a3-f393-e0a9-e50e24dcca9e", // Nordic UART Service
+  "0783b03e-8535-b5a0-7140-a304d2495cb7", // Dialog Semiconductor SPS
+  "00001523-1212-efde-1523-785feabcd123",
 ];
 
 /** IEEE-11073 16-bit SFLOAT dekodlash */
@@ -142,16 +151,7 @@ export async function connectRossmaxBle(opts: {
 
   opts.onStatus?.("Rossmax tonometrini qidirmoqda...");
   const device = await bt.requestDevice({
-    filters: [
-      { services: ["blood_pressure"] },
-      { namePrefix: "ROSSMAX" },
-      { namePrefix: "Rossmax" },
-      { namePrefix: "BP" },
-      { namePrefix: "Z5" },
-      { namePrefix: "X5" },
-      { namePrefix: "X3" },
-      { namePrefix: "BPM" },
-    ],
+    acceptAllDevices: true,
     optionalServices: OPTIONAL_SERVICES,
   });
 
