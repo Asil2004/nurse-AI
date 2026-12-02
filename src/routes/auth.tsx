@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import { useLang } from "@/lib/i18n";
+import { CailFooter } from "@/components/CailFooter";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/auth")({
@@ -71,7 +72,8 @@ function AuthPage() {
   };
 
   return (
-    <div className="grid min-h-screen place-items-center bg-gradient-to-br from-sky-50 via-white to-blue-50 px-4">
+    <div className="flex min-h-screen flex-col items-center justify-between bg-gradient-to-br from-sky-50 via-white to-blue-50 px-4 py-6">
+      <div className="h-4" />
       <div className="w-full max-w-md rounded-3xl border border-border/60 bg-white/80 p-8 shadow-xl backdrop-blur">
         <div className="mb-6 text-center">
           <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-primary text-primary-foreground shadow">
@@ -118,6 +120,7 @@ function AuthPage() {
           <Link to="/" className="text-xs text-muted-foreground hover:underline">← Change language</Link>
         </div>
       </div>
+      <CailFooter />
     </div>
   );
 }

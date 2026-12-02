@@ -2,6 +2,7 @@ import { createFileRoute, redirect, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Plus, Trash2, Pencil, User as UserIcon, Loader2, Cpu, RefreshCw, Copy, BarChart3, Users, Usb, Monitor, Wifi, WifiOff } from "lucide-react";
 import { AppHeader } from "@/components/AppHeader";
+import { CailFooter } from "@/components/CailFooter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -40,9 +41,9 @@ function AdminPanel() {
   const { t } = useLang();
 
   return (
-    <div className="min-h-screen">
+    <div className="flex min-h-screen flex-col">
       <AppHeader isAdmin={ctx.isAdmin} userId={ctx.user.id} />
-      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6">
         <div>
           <h1 className="font-display text-2xl font-semibold sm:text-3xl">{t.adminPanel}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{t.adminSubtitle}</p>
@@ -58,6 +59,7 @@ function AdminPanel() {
           <TabsContent value="devices"><DevicesTab /></TabsContent>
         </Tabs>
       </main>
+      <CailFooter />
     </div>
   );
 }

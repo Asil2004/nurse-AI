@@ -2,6 +2,7 @@ import { createFileRoute, Link, useParams, useNavigate } from "@tanstack/react-r
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Heart, Activity, Droplets, Thermometer, Save, Pill, AlertTriangle, Loader2, ChevronLeft, ChevronRight, RefreshCw, Bluetooth, Monitor, Wifi, WifiOff, Timer } from "lucide-react";
 import { AppHeader } from "@/components/AppHeader";
+import { CailFooter } from "@/components/CailFooter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -495,7 +496,7 @@ function PatientPage() {
   if (!patientQ.data) return <div className="p-8">{t.patientNotFound}</div>;
 
   return (
-    <div className="min-h-screen">
+    <div className="flex min-h-screen flex-col">
       <AppHeader isAdmin={ctx.isAdmin} userId={ctx.user.id} fullName={profileQ.data?.full_name} />
 
       {alert && (
@@ -521,7 +522,7 @@ function PatientPage() {
       )}
 
 
-      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6">
         <Link to="/dashboard" className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
           <ArrowLeft className="h-4 w-4" /> {t.backToDashboard}
         </Link>
@@ -728,6 +729,7 @@ function PatientPage() {
 
         <CheckupCalendar checkups={checkupsQ.data ?? []} meds={medsQ.data ?? []} antiseptics={antisepticQ.data ?? []} />
       </main>
+      <CailFooter />
     </div>
   );
 }

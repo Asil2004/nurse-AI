@@ -8,6 +8,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { startAntisepticNow, toggleHeaterNow, updateDeviceSettings, saveBpReading } from "@/lib/devices-bp.functions";
 import { connectRossmaxBle, type RossmaxConnection } from "@/lib/rossmax-ble";
 import { isDeviceOnline, formatDurationSec } from "@/lib/types";
+import { CailFooter } from "@/components/CailFooter";
 import { 
   Heart, 
   Wind, 
@@ -706,18 +707,21 @@ function MedicalKioskPage() {
 
       {/* Pastki Harakatlar Paneli */}
       <div className="bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-slate-200/80 flex flex-wrap items-center justify-between gap-4">
-        <div className={`flex items-center gap-2 text-xs ${isOnline ? "text-slate-500" : "text-rose-600 font-semibold"}`}>
-          {isOnline ? (
-            <>
-              <ShieldCheck className="h-4 w-4 text-emerald-600" />
-              <span>AI Nurse Smart Cabin tizimi faol (Online) · 0.1s yangilanish</span>
-            </>
-          ) : (
-            <>
-              <WifiOff className="h-4 w-4 text-rose-600" />
-              <span>Qurilma oflayn (Wi-Fi uzilgan yoki o'chiq) — ma'lumot kelmayapti</span>
-            </>
-          )}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className={`flex items-center gap-2 text-xs ${isOnline ? "text-slate-500" : "text-rose-600 font-semibold"}`}>
+            {isOnline ? (
+              <>
+                <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                <span>AI Nurse Smart Cabin tizimi faol (Online) · 0.1s yangilanish</span>
+              </>
+            ) : (
+              <>
+                <WifiOff className="h-4 w-4 text-rose-600" />
+                <span>Qurilma oflayn (Wi-Fi uzilgan yoki o'chiq) — ma'lumot kelmayapti</span>
+              </>
+            )}
+          </div>
+          <CailFooter compact />
         </div>
 
         <div className="flex items-center gap-3">

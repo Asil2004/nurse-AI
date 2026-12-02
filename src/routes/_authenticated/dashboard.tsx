@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Plus, Search, Wifi, WifiOff, User as UserIcon, Loader2 } from "lucide-react";
 import { AppHeader } from "@/components/AppHeader";
+import { CailFooter } from "@/components/CailFooter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -110,9 +111,9 @@ function Dashboard() {
   const devices = devicesQ.data ?? [];
 
   return (
-    <div className="min-h-screen">
+    <div className="flex min-h-screen flex-col">
       <AppHeader isAdmin={ctx.isAdmin} userId={ctx.user.id} fullName={profileQ.data?.full_name} />
-      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="font-display text-2xl font-semibold sm:text-3xl">{t.patientManagement}</h1>
@@ -231,6 +232,7 @@ function Dashboard() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <CailFooter />
     </div>
   );
 }
