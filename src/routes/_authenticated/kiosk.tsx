@@ -708,6 +708,7 @@ function MedicalKioskPage() {
       {/* Pastki Harakatlar Paneli */}
       <div className="bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-slate-200/80 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
+          <CailFooter compact />
           <div className={`flex items-center gap-2 text-xs ${isOnline ? "text-slate-500" : "text-rose-600 font-semibold"}`}>
             {isOnline ? (
               <>
@@ -721,7 +722,6 @@ function MedicalKioskPage() {
               </>
             )}
           </div>
-          <CailFooter compact />
         </div>
 
         <div className="flex items-center gap-3">
