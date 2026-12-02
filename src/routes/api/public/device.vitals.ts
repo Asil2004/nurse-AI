@@ -88,9 +88,19 @@ export const Route = createFileRoute("/api/public/device/vitals")({
           const effectiveWaterTemp = b.water_temp !== undefined ? b.water_temp : (prevVitals.waterTemp || 0);
 
           // Agar isitish yoqiq bo'lib, suv harorati yuqori chegaraga (heaterOffC) yetsa -> avtomatik o'chiramiz
+          let nextHeaterStartedAt: string | null = prevVitals.heaterStartedAt ?? null;
+          let nextHeaterStoppedAt: string | null = prevVitals.heaterStoppedAt ?? null;
+          let nextHeaterLastDurationSec: number | null = prevVitals.heaterLastDurationSec ?? null;
+
           if (prevHeaterManualOn && b.water_temp !== undefined && b.water_temp >= heaterOffC) {
             prevHeaterManualOn = false;
             autoTurnedOffHeater = true;
+            const startedMs = prevVitals.heaterStartedAt ? Date.parse(prevVitals.heaterStartedAt) : NaN;
+            nextHeaterLastDurationSec = Number.isFinite(startedMs)
+              ? Math.max(0, Math.round((nowMs - startedMs) / 1000))
+              : (prevVitals.heaterLastDurationSec ?? null);
+            nextHeaterStartedAt = null;
+            nextHeaterStoppedAt = nowIso;
           }
 
           const current = {
@@ -104,6 +114,9 @@ export const Route = createFileRoute("/api/public/device/vitals")({
             waterTemp: effectiveWaterTemp,
             liquidEmpty: b.liquid_empty !== undefined ? Boolean(b.liquid_empty) : (prevVitals.liquidEmpty || false),
             heaterManualOn: prevHeaterManualOn,
+            heaterStartedAt: nextHeaterStartedAt,
+            heaterStoppedAt: nextHeaterStoppedAt,
+            heaterLastDurationSec: nextHeaterLastDurationSec,
             updatedAt: nowIso
           };
 

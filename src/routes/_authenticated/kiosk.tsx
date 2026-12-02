@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { useServerFn } from "@tanstack/react-start";
 import { startAntisepticNow, toggleHeaterNow, updateDeviceSettings, saveBpReading } from "@/lib/devices-bp.functions";
 import { connectRossmaxBle, type RossmaxConnection } from "@/lib/rossmax-ble";
-import { isDeviceOnline } from "@/lib/types";
+import { isDeviceOnline, formatDurationSec } from "@/lib/types";
 import { 
   Heart, 
   Wind, 
@@ -28,7 +28,8 @@ import {
   WifiOff,
   Minus,
   Plus,
-  Save
+  Save,
+  Timer
 } from "lucide-react";
 
 type KioskSearchParams = {
@@ -161,6 +162,9 @@ function MedicalKioskPage() {
     diastolic: rawVitals.diastolic || 0,
     bpPulse: rawVitals.bpPulse || 0,
     heaterManualOn: Boolean(rawVitals.heaterManualOn),
+    heaterStartedAt: rawVitals.heaterStartedAt ?? null,
+    heaterStoppedAt: rawVitals.heaterStoppedAt ?? null,
+    heaterLastDurationSec: rawVitals.heaterLastDurationSec ?? null,
   };
 
   const startAntisepticFn = useServerFn(startAntisepticNow);
@@ -170,6 +174,14 @@ function MedicalKioskPage() {
   const [savingHeaterOff, setSavingHeaterOff] = useState(false);
   const [heaterOffInput, setHeaterOffInput] = useState<string>("37");
   const isHeaterOn = Boolean(vitals.heaterManualOn);
+
+  const heaterStartedMs = vitals.heaterStartedAt ? Date.parse(vitals.heaterStartedAt) : NaN;
+  const heaterLiveSec =
+    isHeaterOn && Number.isFinite(heaterStartedMs)
+      ? Math.max(0, Math.floor((now - heaterStartedMs) / 1000))
+      : null;
+  const heaterDisplaySec: number | null =
+    heaterLiveSec !== null ? heaterLiveSec : (vitals.heaterLastDurationSec ?? null);
 
   const savedHeaterOffC = Number(selectedDeviceObj?.heater_off_c ?? 37);
 
@@ -598,9 +610,25 @@ function MedicalKioskPage() {
                 </button>
               </div>
             </div>
-            <div className="flex items-center gap-2 text-[11px] text-slate-500">
-              <span className={`h-2 w-2 rounded-full ${isHeaterOn ? "bg-amber-500 animate-pulse" : "bg-slate-300"}`}></span>
-              <span>Tugma bilan yoqiladi · {savedHeaterOffC}°C ga yetganda avtomatik o'chadi</span>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                <span className={`h-2 w-2 rounded-full ${isHeaterOn ? "bg-amber-500 animate-pulse" : "bg-slate-300"}`}></span>
+                <span>Tugma bilan yoqiladi · {savedHeaterOffC}°C ga yetganda avtomatik o'chadi</span>
+              </div>
+              {heaterDisplaySec !== null && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold font-mono ${
+                    isHeaterOn
+                      ? "bg-amber-100 text-amber-800 animate-pulse"
+                      : "bg-emerald-100 text-emerald-800"
+                  }`}
+                >
+                  <Timer className="h-3 w-3" />
+                  {isHeaterOn
+                    ? `Qizimoqda: ${formatDurationSec(heaterDisplaySec)}`
+                    : `Qizish vaqti: ${formatDurationSec(heaterDisplaySec)}`}
+                </span>
+              )}
             </div>
           </div>
         </div>

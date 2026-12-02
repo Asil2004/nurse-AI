@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useParams, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Heart, Activity, Droplets, Thermometer, Save, Pill, AlertTriangle, Loader2, ChevronLeft, ChevronRight, RefreshCw, Bluetooth, Monitor, Wifi, WifiOff } from "lucide-react";
+import { ArrowLeft, Heart, Activity, Droplets, Thermometer, Save, Pill, AlertTriangle, Loader2, ChevronLeft, ChevronRight, RefreshCw, Bluetooth, Monitor, Wifi, WifiOff, Timer } from "lucide-react";
 import { AppHeader } from "@/components/AppHeader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,7 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useLang } from "@/lib/i18n";
-import { simulateVitals, type Vitals, defaultVitals, isDeviceOnline } from "@/lib/types";
+import { simulateVitals, type Vitals, defaultVitals, isDeviceOnline, formatDurationSec } from "@/lib/types";
 import { toast } from "sonner";
 import { useServerFn } from "@tanstack/react-start";
 import { requestBpMeasurement, startAntisepticNow, updateDeviceSettings, setDeviceAlertsArmed, toggleHeaterNow, saveBpReading } from "@/lib/devices-bp.functions";
@@ -459,12 +459,25 @@ function PatientPage() {
   const [togglingHeater, setTogglingHeater] = useState(false);
   const isHeaterOn = Boolean(vitals.heaterManualOn);
 
+  const heaterStartedMs = vitals.heaterStartedAt ? Date.parse(vitals.heaterStartedAt) : NaN;
+  const heaterLiveSec =
+    isHeaterOn && Number.isFinite(heaterStartedMs)
+      ? Math.max(0, Math.floor((now - heaterStartedMs) / 1000))
+      : null;
+  const heaterDisplaySec: number | null =
+    heaterLiveSec !== null ? heaterLiveSec : (vitals.heaterLastDurationSec ?? null);
+
   const handleToggleHeater = async () => {
     if (!deviceId) { toast.error(t.noCabin); return; }
     setTogglingHeater(true);
     try {
       const res = await toggleHeaterFn({ data: { deviceId } });
-      setVitals((v) => ({ ...v, heaterManualOn: res.heaterOn }));
+      setVitals((v) => ({
+        ...v,
+        heaterManualOn: res.heaterOn,
+        heaterStartedAt: res.heaterStartedAt ?? null,
+        heaterLastDurationSec: res.heaterLastDurationSec ?? v.heaterLastDurationSec ?? null,
+      }));
       qc.invalidateQueries({ queryKey: ["patient", id] });
       toast.success(res.heaterOn ? "Suvni qizdirish yoqildi! (MOSFET 18 faol)" : "Suvni qizdirish o'chirildi (MOSFET 18 o'chiq)");
     } catch (e: any) {
@@ -662,12 +675,28 @@ function PatientPage() {
               </div>
               <div className="rounded-xl border border-orange-200/60 bg-orange-50/50 p-4 md:col-span-2">
                 <label className="text-xs font-medium text-muted-foreground flex items-center gap-1"><Flame className="h-3.5 w-3.5 text-orange-600" /> {t.heaterHint}</label>
-                <div className="mt-2">
-                  <div className="text-xs text-muted-foreground">{t.heaterOff}</div>
-                  <div className="mt-1 flex items-center gap-2">
-                    <Input type="number" min={10} max={90} step={0.5} value={heaterOff} onChange={(e) => setHeaterOff(Number(e.target.value))} className="w-28" />
-                    <span className="text-sm text-muted-foreground">°C</span>
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs text-muted-foreground">{t.heaterOff}</div>
+                    <div className="mt-1 flex items-center gap-2">
+                      <Input type="number" min={10} max={90} step={0.5} value={heaterOff} onChange={(e) => setHeaterOff(Number(e.target.value))} className="w-28" />
+                      <span className="text-sm text-muted-foreground">°C</span>
+                    </div>
                   </div>
+                  {heaterDisplaySec !== null && (
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold font-mono ${
+                        isHeaterOn
+                          ? "bg-orange-200 text-orange-900 animate-pulse"
+                          : "bg-emerald-100 text-emerald-800"
+                      }`}
+                    >
+                      <Timer className="h-3.5 w-3.5" />
+                      {isHeaterOn
+                        ? `Qizimoqda: ${formatDurationSec(heaterDisplaySec)}`
+                        : `Qizish vaqti: ${formatDurationSec(heaterDisplaySec)}`}
+                    </span>
+                  )}
                 </div>
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   <Button

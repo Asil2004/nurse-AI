@@ -74,18 +74,40 @@ export const toggleHeaterNow = createServerFn({ method: "POST" })
       targetPatientId = pList?.[0]?.id;
     }
 
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
     let nextState = data.enable;
+    let nextStartedAt: string | null = null;
+    let nextStoppedAt: string | null = null;
+    let nextLastDurationSec: number | null = null;
+
     if (targetPatientId) {
       const { data: pData } = await supabaseAdmin.from("patients").select("current_vitals").eq("id", targetPatientId).maybeSingle();
       const vitals = (pData?.current_vitals as any) || {};
       if (nextState === undefined) {
         nextState = !Boolean(vitals.heaterManualOn);
       }
+      if (nextState) {
+        nextStartedAt = nowIso;
+        nextStoppedAt = null;
+        nextLastDurationSec = vitals.heaterLastDurationSec ?? null;
+      } else {
+        const startedMs = vitals.heaterStartedAt ? Date.parse(vitals.heaterStartedAt) : NaN;
+        const elapsedSec = Number.isFinite(startedMs)
+          ? Math.max(0, Math.round((nowMs - startedMs) / 1000))
+          : (vitals.heaterLastDurationSec ?? null);
+        nextStartedAt = null;
+        nextStoppedAt = nowIso;
+        nextLastDurationSec = elapsedSec;
+      }
       await supabaseAdmin.from("patients").update({
         current_vitals: {
           ...vitals,
           heaterManualOn: nextState,
-          updatedAt: new Date().toISOString()
+          heaterStartedAt: nextStartedAt,
+          heaterStoppedAt: nextStoppedAt,
+          heaterLastDurationSec: nextLastDurationSec,
+          updatedAt: nowIso
         }
       }).eq("id", targetPatientId);
     }
@@ -97,7 +119,12 @@ export const toggleHeaterNow = createServerFn({ method: "POST" })
       // ustun bo'lmasa xato bermaydi
     }
 
-    return { ok: true, heaterOn: nextState };
+    return {
+      ok: true,
+      heaterOn: nextState,
+      heaterStartedAt: nextStartedAt,
+      heaterLastDurationSec: nextLastDurationSec,
+    };
   });
 
 export const updateDeviceSettings = createServerFn({ method: "POST" })

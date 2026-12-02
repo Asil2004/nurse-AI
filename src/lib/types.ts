@@ -9,6 +9,9 @@ export type Vitals = {
   waterTemp?: number;
   liquidEmpty?: boolean;
   heaterManualOn?: boolean;
+  heaterStartedAt?: string | null;
+  heaterStoppedAt?: string | null;
+  heaterLastDurationSec?: number | null;
   updatedAt: string;
 };
 
@@ -33,6 +36,16 @@ export function isDeviceOnline(lastSeenAt?: string | null, nowMs: number = Date.
   const ts = Date.parse(lastSeenAt);
   if (!Number.isFinite(ts)) return false;
   return nowMs - ts <= DEVICE_OFFLINE_THRESHOLD_MS;
+}
+
+export function formatDurationSec(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const hrs = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  const secs = s % 60;
+  const mm = String(mins).padStart(2, "0");
+  const ss = String(secs).padStart(2, "0");
+  return hrs > 0 ? `${hrs}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
 export function defaultVitals(): Vitals {
